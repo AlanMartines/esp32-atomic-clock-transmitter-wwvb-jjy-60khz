@@ -9,7 +9,7 @@
     .note{fill:#64748b;font-size:11px;font-style:italic;}
     .board-label{fill:#1e293b;font-size:13px;font-weight:700;}
     .board-sub{fill:#64748b;font-size:11px;}
-    .pin-label{fill:#1e293b;font-size:12px;}
+    .pin-label{fill:#1e293b;font-size:12px;paint-order:stroke;stroke:#f8fafc;stroke-width:6px;stroke-linejoin:round;}
     .pin-label-muted{fill:#94a3b8;font-size:11px;}
     .comp-label{fill:#1e293b;font-size:12px;}
     .comp-sub{fill:#64748b;font-size:10px;}
@@ -38,7 +38,8 @@
   <!-- ===================== L9110S <-> TANQUE LC WIRES (solda) ===================== -->
   <path d="M1520,320 L1560,320 L1560,380" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
   <path d="M1560,440 L1560,520" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M1520,360 L1495,360 L1495,760 L1560,760" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M1520,360 L1430,360 L1430,760 L1560,760" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round" stroke-dasharray="9 5"/>
+  <text x="1420" y="560" class="comp-sub" text-anchor="middle" transform="rotate(-90 1420 560)">retorno MOTOR A (−)</text>
 
   <!-- ===================== ESP32 DEVKIT V1 ===================== -->
   <g>
