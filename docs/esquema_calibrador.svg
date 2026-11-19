@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1650 1020" width="1650" height="1020" role="img" aria-labelledby="svgTitle2 svgDesc2">
+  <title id="svgTitle2">Calibrador de Ressonância 60 kHz — Detector de Envoltória</title>
+  <desc id="svgDesc2">Diagrama de bancada sem protoboard do 2º ESP32 (Calibrador): uma bobina sensora de 3,3 mH captada a 3-5 cm do bastão de ferrite do transmissor alimenta um diodo retificador 1N5819, seguido de um filtro RC de envoltória (47kΩ em paralelo com 100nF) soldado diretamente entre o nó de saída e o GND. O nó de saída DC vai ao GPIO34 (ADC1_CH6, input-only, ADC_11db) do ESP32, que reporta as leituras via Serial Plotter a 115200 baud.</desc>
+
+  <style>
+    text{font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;}
+    .title{fill:#38bdf8;font-size:25px;font-weight:700;}
+    .subtitle{fill:#94a3b8;font-size:14px;}
+    .note{fill:#64748b;font-size:11px;font-style:italic;}
+    .board-label{fill:#e2e8f0;font-size:13px;font-weight:700;}
+    .board-sub{fill:#94a3b8;font-size:11px;}
+    .pin-label{fill:#e2e8f0;font-size:12px;}
+    .pin-label-muted{fill:#5b6472;font-size:11px;}
+    .comp-label{fill:#e2e8f0;font-size:12px;}
+    .comp-sub{fill:#94a3b8;font-size:10px;}
+    .legend-title{fill:#38bdf8;font-size:15px;font-weight:700;}
+    .legend-text{fill:#cbd5e1;font-size:12px;}
+    .note-title{fill:#38bdf8;font-size:14px;font-weight:700;}
+    .note-text{fill:#cbd5e1;font-size:11.5px;}
+    .warn{fill:#fca5a5;font-size:10.5px;font-weight:700;}
+  </style>
+
+  <rect x="0" y="0" width="1650" height="1020" fill="#0f1115"/>
+
+  <text x="825" y="50" class="title" text-anchor="middle">Calibrador de Ressonância 60 kHz — Detector de Envoltória</text>
+  <text x="825" y="76" class="subtitle" text-anchor="middle">ESP32 #2 dedicado — jumpers fêmea-fêmea + solda direta no detector (sem protoboard)</text>
+  <text x="1610" y="30" class="note" text-anchor="end">Diagrama esquemático — não em escala</text>
+
+  <!-- ===================== REFERÊNCIA: FERRITE DO TRANSMISSOR + CAMPO ===================== -->
+  <g>
+    <rect x="110" y="300" width="22" height="160" rx="8" fill="#181b22" stroke="#475569" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="121" y="290" class="comp-sub" text-anchor="middle">Bastão de Ferrite</text>
+    <text x="121" y="478" class="comp-sub" text-anchor="middle" font-size="9">(Transmissor — referência)</text>
+
+    <g fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="5 5">
+      <path d="M132,330 A50,50 0 0 1 132,430" opacity="0.55"/>
+      <path d="M132,290 A90,90 0 0 1 132,470" opacity="0.35"/>
+      <path d="M132,250 A130,130 0 0 1 132,510" opacity="0.2"/>
+    </g>
+    <text x="235" y="235" class="comp-sub" text-anchor="middle">Campo 60 kHz</text>
+
+    <line x1="150" y1="445" x2="280" y2="445" stroke="#94a3b8" stroke-width="1.5"/>
+    <polygon points="150,445 158,440 158,450" fill="#94a3b8"/>
+    <polygon points="280,445 272,440 272,450" fill="#94a3b8"/>
+    <text x="215" y="465" class="comp-sub" text-anchor="middle">3–5 cm</text>
+  </g>
+
+  <!-- ===================== INDUTOR SENSOR 3,3 mH ===================== -->
+  <g>
+    <rect x="300" y="330" width="60" height="90" rx="10" fill="#44403c" stroke="#78716c" stroke-width="1.5"/>
+    <rect x="300" y="345" width="60" height="5" fill="#f97316"/>
+    <rect x="300" y="362" width="60" height="5" fill="#a855f7"/>
+    <rect x="300" y="379" width="60" height="5" fill="#eab308"/>
+    <text x="330" y="320" class="comp-label" text-anchor="middle">Indutor Sensor 3,3 mH</text>
+
+    <line x1="315" y1="420" x2="315" y2="460" stroke="#94a3b8" stroke-width="2"/>
+    <line x1="345" y1="420" x2="345" y2="460" stroke="#94a3b8" stroke-width="2"/>
+    <circle cx="315" cy="460" r="3" fill="#e2e8f0" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="345" cy="460" r="3" fill="#22c55e" stroke="#0f1115" stroke-width="1"/>
+    <text x="305" y="478" class="comp-sub" text-anchor="middle" font-size="10">T1</text>
+    <text x="357" y="478" class="comp-sub" text-anchor="middle" font-size="10">T2</text>
+  </g>
+
+  <!-- ===================== FIOS INDUTOR -> DETECTOR ===================== -->
+  <path d="M345,460 L345,420 L700,420" fill="none" stroke="#22c55e" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M315,460 L315,650 L820,650" fill="none" stroke="#475569" stroke-width="7" opacity="0.35"/>
+  <path d="M315,460 L315,650 L820,650" fill="none" stroke="#000000" stroke-width="3"/>
+
+  <!-- ===================== DETECTOR DE ENVOLTÓRIA (SOLDA DIRETA) ===================== -->
+  <g>
+    <rect x="650" y="380" width="370" height="300" rx="10" fill="none" stroke="#475569" stroke-dasharray="6 5"/>
+    <text x="835" y="368" class="comp-sub" text-anchor="middle">Detector de Envoltória (solda direta)</text>
+
+    <!-- Diodo D1 — ânodo à esquerda, cátodo (faixa) à direita, para GPIO34 -->
+    <polygon points="700,402 700,438 775,420" fill="#334155" stroke="#94a3b8" stroke-width="2"/>
+    <line x1="778" y1="400" x2="778" y2="440" stroke="#e2e8f0" stroke-width="4"/>
+    <text x="737" y="460" class="comp-label" text-anchor="middle">D1 — 1N5819 (Schottky)</text>
+    <text x="737" y="474" class="comp-sub" text-anchor="middle" font-size="9">(ou 1N4007)</text>
+
+    <polygon points="778,392 773,400 783,400" fill="#fca5a5"/>
+    <text x="778" y="386" class="warn" text-anchor="middle">FAIXA = CÁTODO → GPIO34</text>
+
+    <circle cx="700" cy="420" r="3" fill="#22c55e" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="820" cy="420" r="5" fill="#f59e0b" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="820" cy="650" r="5" fill="#e2e8f0" stroke="#0f1115" stroke-width="1"/>
+
+    <!-- Trilho de sinal (amarelo/laranja) até o GPIO34 -->
+    <path d="M778,420 L970,420 C995,420 995,340 1015,340" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linejoin="round"/>
+    <!-- Trilho de GND até o ESP32 -->
+    <path d="M820,650 L970,650 C995,650 995,400 1015,400" fill="none" stroke="#475569" stroke-width="7" opacity="0.35"/>
+    <path d="M820,650 L970,650 C995,650 995,400 1015,400" fill="none" stroke="#000000" stroke-width="3"/>
+
+    <!-- Capacitor 100nF cerâmico -->
+    <line x1="900" y1="420" x2="900" y2="520" stroke="#f59e0b" stroke-width="2"/>
+    <line x1="900" y1="540" x2="900" y2="650" stroke="#475569" stroke-width="7" opacity="0.35"/>
+    <line x1="900" y1="540" x2="900" y2="650" stroke="#000000" stroke-width="3"/>
+    <line x1="880" y1="520" x2="920" y2="520" stroke="#e2e8f0" stroke-width="4"/>
+    <line x1="880" y1="540" x2="920" y2="540" stroke="#e2e8f0" stroke-width="4"/>
+    <circle cx="900" cy="420" r="3" fill="#f59e0b" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="900" cy="650" r="3" fill="#e2e8f0" stroke="#0f1115" stroke-width="1"/>
+    <text x="900" y="500" class="comp-label" text-anchor="middle">100 nF</text>
+    <text x="900" y="562" class="comp-sub" text-anchor="middle">(cerâmico)</text>
+
+    <!-- Resistor 47kΩ de descarga -->
+    <line x1="950" y1="420" x2="950" y2="500" stroke="#f59e0b" stroke-width="2"/>
+    <line x1="950" y1="560" x2="950" y2="650" stroke="#475569" stroke-width="7" opacity="0.35"/>
+    <line x1="950" y1="560" x2="950" y2="650" stroke="#000000" stroke-width="3"/>
+    <rect x="942" y="500" width="16" height="60" rx="5" fill="#44403c" stroke="#78716c" stroke-width="1.5"/>
+    <rect x="942" y="508" width="16" height="4" fill="#eab308"/>
+    <rect x="942" y="520" width="16" height="4" fill="#7c3aed"/>
+    <rect x="942" y="532" width="16" height="4" fill="#f97316"/>
+    <rect x="942" y="544" width="16" height="4" fill="#eab308"/>
+    <circle cx="950" cy="420" r="3" fill="#f59e0b" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="950" cy="650" r="3" fill="#e2e8f0" stroke="#0f1115" stroke-width="1"/>
+    <text x="966" y="525" class="comp-label" text-anchor="start">47 kΩ</text>
+    <text x="966" y="539" class="comp-sub" text-anchor="start">(descarga)</text>
+  </g>
+
+  <!-- ===================== ESP32 DEVKIT V1 (CALIBRADOR) ===================== -->
+  <g>
+    <rect x="1050" y="180" width="260" height="520" rx="16" fill="#181b22" stroke="#262b36" stroke-width="2"/>
+    <circle cx="1068" cy="198" r="6" fill="none" stroke="#334155" stroke-width="1.5"/>
+    <circle cx="1292" cy="198" r="6" fill="none" stroke="#334155" stroke-width="1.5"/>
+    <circle cx="1068" cy="682" r="6" fill="none" stroke="#334155" stroke-width="1.5"/>
+    <circle cx="1292" cy="682" r="6" fill="none" stroke="#334155" stroke-width="1.5"/>
+    <rect x="1160" y="700" width="40" height="14" rx="3" fill="#0b0d10" stroke="#334155"/>
+    <text x="1180" y="218" class="board-label" text-anchor="middle">ESP32-WROOM-32</text>
+    <text x="1180" y="234" class="board-sub" text-anchor="middle">DevKit V1 • Calibrador</text>
+
+    <circle cx="1180" cy="265" r="11" fill="#38bdf8" opacity="0.25"/>
+    <circle cx="1180" cy="265" r="5" fill="#38bdf8"/>
+    <text x="1180" y="296" class="pin-label" text-anchor="middle">LED Medidor — GPIO 2</text>
+    <text x="1180" y="311" class="comp-sub" text-anchor="middle" font-size="9">(brilho ∝ intensidade do sinal)</text>
+
+    <!-- Header esquerdo (face detector) -->
+    <g stroke="#334155" stroke-width="2">
+      <line x1="1050" y1="220" x2="1015" y2="220"/>
+      <line x1="1050" y1="250" x2="1015" y2="250"/>
+      <line x1="1050" y1="280" x2="1015" y2="280"/>
+      <line x1="1050" y1="310" x2="1015" y2="310"/>
+      <line x1="1050" y1="370" x2="1015" y2="370"/>
+      <line x1="1050" y1="430" x2="1015" y2="430"/>
+      <line x1="1050" y1="460" x2="1015" y2="460"/>
+      <line x1="1050" y1="490" x2="1015" y2="490"/>
+      <line x1="1050" y1="520" x2="1015" y2="520"/>
+      <line x1="1050" y1="550" x2="1015" y2="550"/>
+      <line x1="1050" y1="580" x2="1015" y2="580"/>
+      <line x1="1050" y1="610" x2="1015" y2="610"/>
+      <line x1="1050" y1="640" x2="1015" y2="640"/>
+    </g>
+    <line x1="1050" y1="340" x2="1015" y2="340" stroke="#f59e0b" stroke-width="2"/>
+    <line x1="1050" y1="400" x2="1015" y2="400" stroke="#000000" stroke-width="2"/>
+
+    <g fill="#334155">
+      <circle cx="1015" cy="220" r="3"/><circle cx="1015" cy="250" r="3"/><circle cx="1015" cy="280" r="3"/>
+      <circle cx="1015" cy="310" r="3"/><circle cx="1015" cy="370" r="3"/><circle cx="1015" cy="430" r="3"/>
+      <circle cx="1015" cy="460" r="3"/><circle cx="1015" cy="490" r="3"/><circle cx="1015" cy="520" r="3"/>
+      <circle cx="1015" cy="550" r="3"/><circle cx="1015" cy="580" r="3"/><circle cx="1015" cy="610" r="3"/>
+      <circle cx="1015" cy="640" r="3"/>
+    </g>
+    <circle cx="1015" cy="340" r="5" fill="#0f1115" stroke="#f59e0b" stroke-width="2"/>
+    <circle cx="1015" cy="400" r="5" fill="#0f1115" stroke="#e2e8f0" stroke-width="2"/>
+
+    <g class="pin-label-muted" text-anchor="end">
+      <text x="1005" y="224">EN</text>
+      <text x="1005" y="254">3V3</text>
+      <text x="1005" y="284">GPIO36</text>
+      <text x="1005" y="314">GPIO39</text>
+      <text x="1005" y="374">GPIO35</text>
+      <text x="1005" y="434">GPIO32</text>
+      <text x="1005" y="464">GPIO33</text>
+      <text x="1005" y="494">GPIO16</text>
+      <text x="1005" y="524">GPIO17</text>
+      <text x="1005" y="554">GPIO25</text>
+      <text x="1005" y="584">GPIO26</text>
+      <text x="1005" y="614">GPIO27</text>
+      <text x="1005" y="644">GPIO14</text>
+    </g>
+    <g class="pin-label" text-anchor="end" font-weight="700">
+      <text x="1005" y="344">GPIO 34 (ADC1_CH6)</text>
+      <text x="1005" y="404">GND</text>
+    </g>
+  </g>
+
+  <!-- ===================== PC / SERIAL PLOTTER ===================== -->
+  <g>
+    <path d="M1180,714 C1180,732 1185,736 1185,750" fill="none" stroke="#94a3b8" stroke-width="3"/>
+    <rect x="1120" y="750" width="130" height="75" rx="4" fill="#181b22" stroke="#94a3b8" stroke-width="2"/>
+    <path d="M1132,800 L1142,795 L1150,807 L1160,790 L1170,803 L1180,795 L1190,801 L1200,797 L1212,803" fill="none" stroke="#38bdf8" stroke-width="1.5"/>
+    <rect x="1172" y="825" width="26" height="10" fill="#334155"/>
+    <line x1="1150" y1="837" x2="1220" y2="837" stroke="#94a3b8" stroke-width="3"/>
+    <text x="1185" y="858" class="comp-sub" text-anchor="middle">Serial Plotter — 115200 baud</text>
+  </g>
+
+  <!-- ===================== LEGENDA ===================== -->
+  <g>
+    <rect x="40" y="750" width="560" height="230" rx="12" fill="#181b22" stroke="#262b36" stroke-width="2"/>
+    <text x="64" y="780" class="legend-title">Legenda</text>
+
+    <line x1="66" y1="802" x2="98" y2="802" stroke="#475569" stroke-width="7" opacity="0.35"/>
+    <line x1="66" y1="802" x2="98" y2="802" stroke="#000000" stroke-width="3"/>
+    <text x="108" y="806" class="legend-text">GND — referência comum (indutor T1 + filtro RC)</text>
+
+    <line x1="66" y1="826" x2="98" y2="826" stroke="#22c55e" stroke-width="4"/>
+    <text x="108" y="830" class="legend-text">Indutor T2 → Ânodo do diodo D1</text>
+
+    <line x1="66" y1="850" x2="98" y2="850" stroke="#f59e0b" stroke-width="4"/>
+    <text x="108" y="854" class="legend-text">Cátodo D1 → GPIO 34 (sinal DC da envoltória)</text>
+
+    <text x="66" y="878" class="legend-text">D1 = 1N5819 (Schottky) ou 1N4007 — faixa marcada = cátodo</text>
+    <text x="66" y="902" class="legend-text">R 47 kΩ ∥ C 100 nF = filtro RC de envoltória (GPIO34 ↔ GND)</text>
+
+    <circle cx="72" cy="930" r="5" fill="#0f1115" stroke="#cbd5e1" stroke-width="2"/>
+    <circle cx="94" cy="930" r="4" fill="#cbd5e1"/>
+    <text x="108" y="934" class="legend-text">pino aberto = jumper fêmea-fêmea · bolinha cheia = solda direta</text>
+  </g>
+
+  <!-- ===================== NOTA TÉCNICA ===================== -->
+  <g>
+    <rect x="650" y="750" width="440" height="230" rx="12" fill="#181b22" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="670" y="780" class="note-title">Nota Técnica</text>
+    <text x="670" y="807" class="note-text">GPIO 34 é input-only (sem pull-up/pull-down interno).</text>
+    <text x="670" y="827" class="note-text">Configurado com atenuação ADC_11db — leitura 0 a 3,3V.</text>
+    <text x="670" y="847" class="note-text">A tensão induzida no indutor de 3,3 mH, a poucos</text>
+    <text x="670" y="867" class="note-text">centímetros do transmissor, fica bem abaixo de 3,3V —</text>
+    <text x="670" y="887" class="note-text">protegendo a entrada analógica do ESP32.</text>
+  </g>
+</svg>

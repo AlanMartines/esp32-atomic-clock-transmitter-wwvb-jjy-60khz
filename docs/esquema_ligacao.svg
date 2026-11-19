@@ -4,61 +4,59 @@
 
   <style>
     text{font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;}
-    .title{fill:#38bdf8;font-size:26px;font-weight:700;}
-    .subtitle{fill:#94a3b8;font-size:14px;}
+    .title{fill:#0284c7;font-size:26px;font-weight:700;}
+    .subtitle{fill:#475569;font-size:14px;}
     .note{fill:#64748b;font-size:11px;font-style:italic;}
-    .board-label{fill:#e2e8f0;font-size:13px;font-weight:700;}
-    .board-sub{fill:#94a3b8;font-size:11px;}
-    .pin-label{fill:#e2e8f0;font-size:12px;}
-    .pin-label-muted{fill:#5b6472;font-size:11px;}
-    .comp-label{fill:#e2e8f0;font-size:12px;}
-    .comp-sub{fill:#94a3b8;font-size:10px;}
-    .legend-title{fill:#38bdf8;font-size:15px;font-weight:700;}
-    .legend-text{fill:#cbd5e1;font-size:12px;}
+    .board-label{fill:#1e293b;font-size:13px;font-weight:700;}
+    .board-sub{fill:#64748b;font-size:11px;}
+    .pin-label{fill:#1e293b;font-size:12px;}
+    .pin-label-muted{fill:#94a3b8;font-size:11px;}
+    .comp-label{fill:#1e293b;font-size:12px;}
+    .comp-sub{fill:#64748b;font-size:10px;}
+    .legend-title{fill:#0284c7;font-size:15px;font-weight:700;}
+    .legend-text{fill:#334155;font-size:12px;}
   </style>
 
-  <rect x="0" y="0" width="1700" height="1060" fill="#0f1115"/>
+  <rect x="0" y="0" width="1700" height="1060" fill="#ffffff"/>
 
   <text x="850" y="50" class="title" text-anchor="middle">Minitorre Atômica 60 kHz — Esquema de Ligação Ponto a Ponto</text>
   <text x="850" y="76" class="subtitle" text-anchor="middle">Sem protoboard — jumpers fêmea-fêmea nos módulos ativos + solda direta no tanque LC da antena</text>
   <text x="1660" y="30" class="note" text-anchor="end">Diagrama esquemático — não em escala</text>
 
   <!-- ===================== GPS <-> ESP32 WIRES ===================== -->
-  <path d="M340,425 C477.5,425 477.5,410 615,410" fill="none" stroke="#475569" stroke-width="7" opacity="0.35"/>
   <path d="M340,425 C477.5,425 477.5,410 615,410" fill="none" stroke="#000000" stroke-width="3"/>
   <path d="M340,400 C477.5,400 477.5,260 615,260" fill="none" stroke="#ef4444" stroke-width="3"/>
   <path d="M340,450 C477.5,450 477.5,500 615,500" fill="none" stroke="#22c55e" stroke-width="3"/>
-  <path d="M340,475 C477.5,475 477.5,530 615,530" fill="none" stroke="#facc15" stroke-width="3"/>
+  <path d="M340,475 C477.5,475 477.5,530 615,530" fill="none" stroke="#ca8a04" stroke-width="3"/>
 
   <!-- ===================== ESP32 <-> L9110S WIRES ===================== -->
-  <path d="M945,380 C1092.5,380 1092.5,315 1240,315" fill="none" stroke="#475569" stroke-width="7" opacity="0.35"/>
   <path d="M945,380 C1092.5,380 1092.5,315 1240,315" fill="none" stroke="#000000" stroke-width="3"/>
   <path d="M945,290 C1092.5,290 1092.5,290 1240,290" fill="none" stroke="#ef4444" stroke-width="3"/>
   <path d="M945,470 C1092.5,470 1092.5,340 1240,340" fill="none" stroke="#3b82f6" stroke-width="3"/>
   <path d="M945,500 C1092.5,500 1092.5,365 1240,365" fill="none" stroke="#a855f7" stroke-width="3"/>
 
   <!-- ===================== L9110S <-> TANQUE LC WIRES (solda) ===================== -->
-  <path d="M1520,320 C1490,320 1490,400 1460,400" fill="none" stroke="#f97316" stroke-width="3"/>
-  <path d="M1460,460 C1440,480 1420,500 1400,520" fill="none" stroke="#f97316" stroke-width="3"/>
-  <path d="M1520,360 C1560,500 1470,700 1400,760" fill="none" stroke="#f97316" stroke-width="3"/>
+  <path d="M1520,320 L1560,320 L1560,400" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M1560,460 L1560,520" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M1520,360 L1500,360 L1500,760 L1560,760" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
 
   <!-- ===================== ESP32 DEVKIT V1 ===================== -->
   <g>
-    <rect x="650" y="190" width="260" height="520" rx="16" fill="#181b22" stroke="#262b36" stroke-width="2"/>
-    <circle cx="668" cy="208" r="6" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="892" cy="208" r="6" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="668" cy="692" r="6" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="892" cy="692" r="6" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <rect x="760" y="705" width="40" height="14" rx="3" fill="#0b0d10" stroke="#334155"/>
+    <rect x="650" y="190" width="260" height="520" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+    <circle cx="668" cy="208" r="6" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="892" cy="208" r="6" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="668" cy="692" r="6" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="892" cy="692" r="6" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <rect x="760" y="705" width="40" height="14" rx="3" fill="#e2e8f0" stroke="#94a3b8"/>
     <text x="780" y="228" class="board-label" text-anchor="middle">ESP32-WROOM-32</text>
     <text x="780" y="244" class="board-sub" text-anchor="middle">DevKit V1 • 30 pinos</text>
 
     <circle cx="780" cy="280" r="11" fill="#38bdf8" opacity="0.25"/>
-    <circle cx="780" cy="280" r="5" fill="#38bdf8"/>
+    <circle cx="780" cy="280" r="5" fill="#0284c7"/>
     <text x="780" y="300" class="pin-label" text-anchor="middle">LED Onboard — GPIO 2</text>
 
     <!-- Header esquerdo (face GPS) -->
-    <g stroke="#334155" stroke-width="2">
+    <g stroke="#cbd5e1" stroke-width="2">
       <line x1="650" y1="230" x2="615" y2="230"/>
       <line x1="650" y1="290" x2="615" y2="290"/>
       <line x1="650" y1="320" x2="615" y2="320"/>
@@ -74,18 +72,18 @@
     <line x1="650" y1="260" x2="615" y2="260" stroke="#ef4444" stroke-width="2"/>
     <line x1="650" y1="410" x2="615" y2="410" stroke="#000000" stroke-width="2"/>
     <line x1="650" y1="500" x2="615" y2="500" stroke="#22c55e" stroke-width="2"/>
-    <line x1="650" y1="530" x2="615" y2="530" stroke="#facc15" stroke-width="2"/>
+    <line x1="650" y1="530" x2="615" y2="530" stroke="#ca8a04" stroke-width="2"/>
 
-    <g fill="#334155">
+    <g fill="#cbd5e1">
       <circle cx="615" cy="230" r="3"/><circle cx="615" cy="290" r="3"/><circle cx="615" cy="320" r="3"/>
       <circle cx="615" cy="350" r="3"/><circle cx="615" cy="380" r="3"/><circle cx="615" cy="440" r="3"/>
       <circle cx="615" cy="470" r="3"/><circle cx="615" cy="560" r="3"/><circle cx="615" cy="590" r="3"/>
       <circle cx="615" cy="620" r="3"/><circle cx="615" cy="650" r="3"/>
     </g>
-    <circle cx="615" cy="260" r="5" fill="#0f1115" stroke="#ef4444" stroke-width="2"/>
-    <circle cx="615" cy="410" r="5" fill="#0f1115" stroke="#e2e8f0" stroke-width="2"/>
-    <circle cx="615" cy="500" r="5" fill="#0f1115" stroke="#22c55e" stroke-width="2"/>
-    <circle cx="615" cy="530" r="5" fill="#0f1115" stroke="#facc15" stroke-width="2"/>
+    <circle cx="615" cy="260" r="5" fill="#ffffff" stroke="#ef4444" stroke-width="2"/>
+    <circle cx="615" cy="410" r="5" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
+    <circle cx="615" cy="500" r="5" fill="#ffffff" stroke="#22c55e" stroke-width="2"/>
+    <circle cx="615" cy="530" r="5" fill="#ffffff" stroke="#ca8a04" stroke-width="2"/>
 
     <g class="pin-label-muted" text-anchor="end">
       <text x="605" y="234">EN</text>
@@ -108,7 +106,7 @@
     </g>
 
     <!-- Header direito (face L9110S) -->
-    <g stroke="#334155" stroke-width="2">
+    <g stroke="#cbd5e1" stroke-width="2">
       <line x1="910" y1="230" x2="945" y2="230"/>
       <line x1="910" y1="260" x2="945" y2="260"/>
       <line x1="910" y1="320" x2="945" y2="320"/>
@@ -126,16 +124,16 @@
     <line x1="910" y1="470" x2="945" y2="470" stroke="#3b82f6" stroke-width="2"/>
     <line x1="910" y1="500" x2="945" y2="500" stroke="#a855f7" stroke-width="2"/>
 
-    <g fill="#334155">
+    <g fill="#cbd5e1">
       <circle cx="945" cy="230" r="3"/><circle cx="945" cy="260" r="3"/><circle cx="945" cy="320" r="3"/>
       <circle cx="945" cy="350" r="3"/><circle cx="945" cy="410" r="3"/><circle cx="945" cy="440" r="3"/>
       <circle cx="945" cy="530" r="3"/><circle cx="945" cy="560" r="3"/><circle cx="945" cy="590" r="3"/>
       <circle cx="945" cy="620" r="3"/><circle cx="945" cy="650" r="3"/>
     </g>
-    <circle cx="945" cy="290" r="5" fill="#0f1115" stroke="#ef4444" stroke-width="2"/>
-    <circle cx="945" cy="380" r="5" fill="#0f1115" stroke="#e2e8f0" stroke-width="2"/>
-    <circle cx="945" cy="470" r="5" fill="#0f1115" stroke="#3b82f6" stroke-width="2"/>
-    <circle cx="945" cy="500" r="5" fill="#0f1115" stroke="#a855f7" stroke-width="2"/>
+    <circle cx="945" cy="290" r="5" fill="#ffffff" stroke="#ef4444" stroke-width="2"/>
+    <circle cx="945" cy="380" r="5" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
+    <circle cx="945" cy="470" r="5" fill="#ffffff" stroke="#3b82f6" stroke-width="2"/>
+    <circle cx="945" cy="500" r="5" fill="#ffffff" stroke="#a855f7" stroke-width="2"/>
 
     <g class="pin-label-muted" text-anchor="start">
       <text x="955" y="234">GPIO23</text>
@@ -160,33 +158,27 @@
 
   <!-- ===================== GPS GY-GPS6MV2 ===================== -->
   <g>
-    <rect x="190" y="300" width="60" height="32" rx="4" fill="#334155" stroke="#475569"/>
+    <rect x="190" y="300" width="60" height="32" rx="4" fill="#64748b" stroke="#334155"/>
     <text x="220" y="293" class="comp-sub" text-anchor="middle">Antena Cerâmica Ativa</text>
 
-    <rect x="120" y="330" width="200" height="160" rx="14" fill="#181b22" stroke="#262b36" stroke-width="2"/>
-    <circle cx="133" cy="343" r="5" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="307" cy="343" r="5" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="133" cy="477" r="5" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="307" cy="477" r="5" fill="none" stroke="#334155" stroke-width="1.5"/>
+    <rect x="120" y="330" width="200" height="160" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+    <circle cx="133" cy="343" r="5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="307" cy="343" r="5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="133" cy="477" r="5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="307" cy="477" r="5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
 
     <text x="220" y="358" class="board-label" text-anchor="middle">GPS GY-GPS6MV2</text>
     <text x="220" y="374" class="board-sub" text-anchor="middle">(u-blox NEO-6M)</text>
 
-    <g stroke="#334155" stroke-width="2">
-      <line x1="320" y1="400" x2="340" y2="400"/>
-      <line x1="320" y1="425" x2="340" y2="425"/>
-      <line x1="320" y1="450" x2="340" y2="450"/>
-      <line x1="320" y1="475" x2="340" y2="475"/>
-    </g>
     <line x1="320" y1="400" x2="340" y2="400" stroke="#ef4444" stroke-width="2"/>
     <line x1="320" y1="425" x2="340" y2="425" stroke="#000000" stroke-width="2"/>
     <line x1="320" y1="450" x2="340" y2="450" stroke="#22c55e" stroke-width="2"/>
-    <line x1="320" y1="475" x2="340" y2="475" stroke="#facc15" stroke-width="2"/>
+    <line x1="320" y1="475" x2="340" y2="475" stroke="#ca8a04" stroke-width="2"/>
 
-    <circle cx="340" cy="400" r="5" fill="#0f1115" stroke="#ef4444" stroke-width="2"/>
-    <circle cx="340" cy="425" r="5" fill="#0f1115" stroke="#e2e8f0" stroke-width="2"/>
-    <circle cx="340" cy="450" r="5" fill="#0f1115" stroke="#22c55e" stroke-width="2"/>
-    <circle cx="340" cy="475" r="5" fill="#0f1115" stroke="#facc15" stroke-width="2"/>
+    <circle cx="340" cy="400" r="5" fill="#ffffff" stroke="#ef4444" stroke-width="2"/>
+    <circle cx="340" cy="425" r="5" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
+    <circle cx="340" cy="450" r="5" fill="#ffffff" stroke="#22c55e" stroke-width="2"/>
+    <circle cx="340" cy="475" r="5" fill="#ffffff" stroke="#ca8a04" stroke-width="2"/>
 
     <g class="pin-label" text-anchor="end" font-weight="700">
       <text x="312" y="404">VCC</text>
@@ -198,30 +190,24 @@
 
   <!-- ===================== PONTE H L9110S ===================== -->
   <g>
-    <rect x="1280" y="250" width="200" height="160" rx="14" fill="#181b22" stroke="#262b36" stroke-width="2"/>
-    <circle cx="1293" cy="263" r="5" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="1467" cy="263" r="5" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="1293" cy="397" r="5" fill="none" stroke="#334155" stroke-width="1.5"/>
-    <circle cx="1467" cy="397" r="5" fill="none" stroke="#334155" stroke-width="1.5"/>
+    <rect x="1280" y="250" width="200" height="160" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+    <circle cx="1293" cy="263" r="5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="1467" cy="263" r="5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="1293" cy="397" r="5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="1467" cy="397" r="5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
 
     <text x="1380" y="278" class="board-label" text-anchor="middle">Ponte H L9110S</text>
     <text x="1380" y="294" class="board-sub" text-anchor="middle">(Driver Motor Dual H-Bridge)</text>
 
-    <g stroke="#334155" stroke-width="2">
-      <line x1="1280" y1="290" x2="1240" y2="290"/>
-      <line x1="1280" y1="315" x2="1240" y2="315"/>
-      <line x1="1280" y1="340" x2="1240" y2="340"/>
-      <line x1="1280" y1="365" x2="1240" y2="365"/>
-    </g>
     <line x1="1280" y1="290" x2="1240" y2="290" stroke="#ef4444" stroke-width="2"/>
     <line x1="1280" y1="315" x2="1240" y2="315" stroke="#000000" stroke-width="2"/>
     <line x1="1280" y1="340" x2="1240" y2="340" stroke="#3b82f6" stroke-width="2"/>
     <line x1="1280" y1="365" x2="1240" y2="365" stroke="#a855f7" stroke-width="2"/>
 
-    <circle cx="1240" cy="290" r="5" fill="#0f1115" stroke="#ef4444" stroke-width="2"/>
-    <circle cx="1240" cy="315" r="5" fill="#0f1115" stroke="#e2e8f0" stroke-width="2"/>
-    <circle cx="1240" cy="340" r="5" fill="#0f1115" stroke="#3b82f6" stroke-width="2"/>
-    <circle cx="1240" cy="365" r="5" fill="#0f1115" stroke="#a855f7" stroke-width="2"/>
+    <circle cx="1240" cy="290" r="5" fill="#ffffff" stroke="#ef4444" stroke-width="2"/>
+    <circle cx="1240" cy="315" r="5" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
+    <circle cx="1240" cy="340" r="5" fill="#ffffff" stroke="#3b82f6" stroke-width="2"/>
+    <circle cx="1240" cy="365" r="5" fill="#ffffff" stroke="#a855f7" stroke-width="2"/>
 
     <g class="pin-label" text-anchor="start" font-weight="700">
       <text x="1286" y="294">VCC</text>
@@ -232,8 +218,8 @@
 
     <line x1="1480" y1="320" x2="1520" y2="320" stroke="#f97316" stroke-width="2"/>
     <line x1="1480" y1="360" x2="1520" y2="360" stroke="#f97316" stroke-width="2"/>
-    <circle cx="1520" cy="320" r="4" fill="#f97316" stroke="#0f1115" stroke-width="1"/>
-    <circle cx="1520" cy="360" r="4" fill="#f97316" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="1520" cy="320" r="4" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
+    <circle cx="1520" cy="360" r="4" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
     <g class="pin-label" text-anchor="end" font-weight="700">
       <text x="1474" y="316">MOTOR A (+)</text>
       <text x="1474" y="356">MOTOR A (−)</text>
@@ -242,7 +228,7 @@
 
   <!-- ===================== TANQUE LC (ANTENA) — SOLDA DIRETA ===================== -->
   <g>
-    <rect x="1340" y="495" width="190" height="300" rx="10" fill="none" stroke="#475569" stroke-dasharray="6 5"/>
+    <rect x="1340" y="495" width="190" height="300" rx="10" fill="none" stroke="#94a3b8" stroke-dasharray="6 5"/>
     <text x="1435" y="483" class="comp-sub" text-anchor="middle">Tanque LC 60 kHz (solda direta)</text>
 
     <!-- Resistor 20 ohm em série -->
@@ -251,8 +237,8 @@
     <rect x="1452" y="420" width="16" height="4" fill="#18181b"/>
     <rect x="1452" y="432" width="16" height="4" fill="#18181b"/>
     <rect x="1452" y="446" width="16" height="4" fill="#eab308"/>
-    <circle cx="1460" cy="400" r="4" fill="#f97316" stroke="#0f1115" stroke-width="1"/>
-    <circle cx="1460" cy="460" r="4" fill="#f97316" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="1460" cy="400" r="4" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
+    <circle cx="1460" cy="460" r="4" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
     <text x="1480" y="433" class="comp-label" text-anchor="start">20 Ω</text>
     <text x="1480" y="447" class="comp-sub" text-anchor="start">(limitador)</text>
 
@@ -274,41 +260,40 @@
       <ellipse cx="1440" cy="540" rx="14" ry="5"/>
       <ellipse cx="1440" cy="552" rx="14" ry="5"/>
     </g>
-    <rect x="1420" y="530" width="40" height="30" rx="4" fill="#334155" opacity="0.45" stroke="#64748b" stroke-dasharray="3 2"/>
+    <rect x="1420" y="530" width="40" height="30" rx="4" fill="#94a3b8" opacity="0.35" stroke="#64748b" stroke-dasharray="3 2"/>
     <text x="1440" y="575" class="comp-sub" text-anchor="middle" font-size="9">Bobina secundária</text>
     <text x="1440" y="587" class="comp-sub" text-anchor="middle" font-size="9">(isolada — não usar)</text>
 
     <!-- Capacitor 22nF/400V em paralelo -->
-    <line x1="1450" y1="630" x2="1490" y2="630" stroke="#e2e8f0" stroke-width="4"/>
-    <line x1="1450" y1="650" x2="1490" y2="650" stroke="#e2e8f0" stroke-width="4"/>
+    <line x1="1450" y1="630" x2="1490" y2="630" stroke="#1e293b" stroke-width="4"/>
+    <line x1="1450" y1="650" x2="1490" y2="650" stroke="#1e293b" stroke-width="4"/>
     <path d="M1400,520 L1470,520 L1470,630" fill="none" stroke="#f97316" stroke-width="2"/>
     <path d="M1400,760 L1470,760 L1470,650" fill="none" stroke="#f97316" stroke-width="2"/>
-    <circle cx="1470" cy="630" r="3" fill="#f97316" stroke="#0f1115" stroke-width="1"/>
-    <circle cx="1470" cy="650" r="3" fill="#f97316" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="1470" cy="630" r="3" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
+    <circle cx="1470" cy="650" r="3" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
     <text x="1470" y="605" class="comp-label" text-anchor="middle">22 nF / 400V</text>
     <text x="1470" y="676" class="comp-sub" text-anchor="middle">Polipropileno</text>
 
     <!-- Nós do tanque LC -->
-    <circle cx="1400" cy="520" r="5" fill="#f97316" stroke="#0f1115" stroke-width="1"/>
-    <circle cx="1400" cy="760" r="5" fill="#f97316" stroke="#0f1115" stroke-width="1"/>
+    <circle cx="1400" cy="520" r="5" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
+    <circle cx="1400" cy="760" r="5" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
   </g>
 
   <!-- ===================== LEGENDA ===================== -->
   <g>
-    <rect x="40" y="795" width="640" height="250" rx="12" fill="#181b22" stroke="#262b36" stroke-width="2"/>
+    <rect x="40" y="795" width="640" height="250" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
     <text x="64" y="826" class="legend-title">Legenda</text>
 
     <line x1="66" y1="855" x2="98" y2="855" stroke="#ef4444" stroke-width="4"/>
     <text x="108" y="859" class="legend-text">VCC / 3V3 / VIN (5V) — alimentação positiva</text>
 
-    <line x1="66" y1="879" x2="98" y2="879" stroke="#475569" stroke-width="7" opacity="0.35"/>
     <line x1="66" y1="879" x2="98" y2="879" stroke="#000000" stroke-width="3"/>
     <text x="108" y="883" class="legend-text">GND — terra comum (fio preto)</text>
 
     <line x1="66" y1="903" x2="98" y2="903" stroke="#22c55e" stroke-width="4"/>
     <text x="108" y="907" class="legend-text">TX → GPIO 16 (RX2) — dados NMEA do GPS</text>
 
-    <line x1="66" y1="927" x2="98" y2="927" stroke="#facc15" stroke-width="4"/>
+    <line x1="66" y1="927" x2="98" y2="927" stroke="#ca8a04" stroke-width="4"/>
     <text x="108" y="931" class="legend-text">RX ← GPIO 17 (TX2) — configuração do GPS</text>
 
     <line x1="66" y1="951" x2="98" y2="951" stroke="#3b82f6" stroke-width="4"/>
@@ -320,8 +305,8 @@
     <line x1="66" y1="999" x2="98" y2="999" stroke="#f97316" stroke-width="4"/>
     <text x="108" y="1003" class="legend-text">Saída RF → tanque LC da antena (solda direta)</text>
 
-    <circle cx="72" cy="1023" r="5" fill="#0f1115" stroke="#cbd5e1" stroke-width="2"/>
-    <circle cx="94" cy="1023" r="4" fill="#cbd5e1"/>
+    <circle cx="72" cy="1023" r="5" fill="#ffffff" stroke="#334155" stroke-width="2"/>
+    <circle cx="94" cy="1023" r="4" fill="#334155"/>
     <text x="108" y="1027" class="legend-text">pino aberto = jumper fêmea-fêmea · bolinha cheia = solda direta</text>
   </g>
 </svg>

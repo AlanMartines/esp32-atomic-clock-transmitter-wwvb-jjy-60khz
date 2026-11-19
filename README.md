@@ -42,6 +42,10 @@ Montagem ponto a ponto com jumpers fêmea-fêmea entre os módulos e solda diret
 
 ![Esquema de ligação da Minitorre Atômica 60 kHz](docs/esquema_ligacao.svg)
 
+Esquema do 2º ESP32 (Calibrador de Ressonância / Detector de Envoltória), usado apenas durante o ajuste do tanque LC:
+
+![Esquema do Calibrador de Ressonância](docs/esquema_calibrador.svg)
+
 ## Pinagem (ESP32 DevKit V1)
 
 | Periférico | Pino do Módulo | Pino do ESP32 | Observação |
