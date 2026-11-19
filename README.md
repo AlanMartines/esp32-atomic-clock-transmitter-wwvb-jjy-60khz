@@ -74,4 +74,4 @@ Este projeto foi desenvolvido combinando especificações oficiais de radiodifus
 * **Implementação de Referência WWVB + GPS:**
   * JonMackey — *WWVB Simulator (STM32 + u-blox NEO-6M)*: [Artigo no Instructables](https://www.instructables.com/WWVB-Simulator/) | [Repositório GitHub](https://github.com/JonMackey/WWVB-Simulator)
 * **Implementação de Referência JJY + Interface Web:**
-  * Olaf Krawczyk — *JJY Signal Simulator (ESP8266 + Interface Web & Agendamento)*: [Artigo Técnico](https://olafkrawczyk.com/journal/jjy-signal-simulator/) | [Repositório GitHub](https://github.com/olafkrawczyk/jjy-simulator/)
+  * Olaf Krawczyk — *JJY Signal Simulator (ESP8266 + Interface Web & Agendamento)*: [Artigo Técnico](https://olafkrawczyk.com/journal/jjy-signal-simulator/) | [Repositório GitHub](https://github.com/olafkrawczyk/jjy-simulator/) | [Manual do Usuário](https://github.com/olafkrawczyk/jjy-simulator/blob/main/docs/USER_MANUAL.md) | [Case 3D (MakerWorld)](https://makerworld.com/pt/models/2831235-jjy-simulator-enclosure)
