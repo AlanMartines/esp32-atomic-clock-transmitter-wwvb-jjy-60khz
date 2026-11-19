@@ -36,6 +36,12 @@ Projetado para sincronizar relógios e relógios de pulso controlados por rádio
 
 ---
 
+## Esquema de Ligação (sem protoboard)
+
+Montagem ponto a ponto com jumpers fêmea-fêmea entre os módulos e solda direta no tanque LC da antena. Detalhes completos em [`docs/esquema_ligacao.md`](docs/esquema_ligacao.md).
+
+![Esquema de ligação da Minitorre Atômica 60 kHz](docs/esquema_ligacao.svg)
+
 ## Pinagem (ESP32 DevKit V1)
 
 | Periférico | Pino do Módulo | Pino do ESP32 | Observação |
