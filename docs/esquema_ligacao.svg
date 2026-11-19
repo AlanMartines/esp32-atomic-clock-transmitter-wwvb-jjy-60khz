@@ -38,8 +38,8 @@
   <!-- ===================== L9110S <-> TANQUE LC WIRES (solda) ===================== -->
   <path d="M1520,320 L1560,320 L1560,380" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
   <path d="M1560,440 L1560,520" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M1520,360 L1430,360 L1430,760 L1560,760" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round" stroke-dasharray="9 5"/>
-  <text x="1420" y="560" class="comp-sub" text-anchor="middle" transform="rotate(-90 1420 560)">retorno MOTOR A (−)</text>
+  <path d="M1520,360 L1520,760 L1560,760" fill="none" stroke="#f97316" stroke-width="3" stroke-linejoin="round"/>
+  <text x="1470" y="560" class="comp-sub" text-anchor="middle" transform="rotate(-90 1470 560)">retorno MOTOR A (−)</text>
 
   <!-- ===================== ESP32 DEVKIT V1 ===================== -->
   <g>
@@ -230,7 +230,7 @@
   <!-- ===================== TANQUE LC (ANTENA) — SOLDA DIRETA ===================== -->
   <g>
     <rect x="1525" y="495" width="205" height="300" rx="10" fill="none" stroke="#94a3b8" stroke-dasharray="6 5"/>
-    <text x="1628" y="483" class="comp-sub" text-anchor="middle">Tanque LC 60 kHz (solda direta)</text>
+    <text x="1585" y="483" class="comp-sub" text-anchor="start">Tanque LC 60 kHz (solda direta)</text>
 
     <!-- Resistor 20 ohm em série (entre MOTOR A+ e o nó superior do tanque) -->
     <rect x="1552" y="380" width="16" height="60" rx="5" fill="#44403c" stroke="#78716c" stroke-width="1.5"/>
@@ -272,14 +272,15 @@
     <text x="1775" y="644" class="comp-sub" text-anchor="middle" font-size="9">Bobina secundária</text>
     <text x="1775" y="656" class="comp-sub" text-anchor="middle" font-size="9">(isolada — não usar)</text>
 
-    <!-- Capacitor 22nF/400V em paralelo — ligação vertical em linha, estilo passante -->
-    <path d="M1560,520 L1670,520 L1670,630" fill="none" stroke="#f97316" stroke-width="2"/>
-    <circle cx="1670" cy="520" r="3" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
-    <text x="1670" y="608" class="comp-label" text-anchor="middle">22 nF / 400V</text>
-    <line x1="1650" y1="630" x2="1690" y2="630" stroke="#1e293b" stroke-width="5"/>
-    <line x1="1650" y1="650" x2="1690" y2="650" stroke="#1e293b" stroke-width="5"/>
-    <text x="1670" y="672" class="comp-sub" text-anchor="middle">Polipropileno</text>
-    <path d="M1670,650 L1670,760 L1560,760" fill="none" stroke="#f97316" stroke-width="2"/>
+    <!-- Capacitor 22nF/400V em paralelo — ramo compacto entre o retorno MOTOR A(-) e o nó superior -->
+    <circle cx="1520" cy="468" r="3" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
+    <path d="M1520,468 L1538,468" fill="none" stroke="#f97316" stroke-width="2"/>
+    <line x1="1538" y1="458" x2="1538" y2="478" stroke="#1e293b" stroke-width="4"/>
+    <line x1="1552" y1="458" x2="1552" y2="478" stroke="#1e293b" stroke-width="4"/>
+    <path d="M1552,468 L1560,468" fill="none" stroke="#f97316" stroke-width="2"/>
+    <circle cx="1560" cy="468" r="3" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
+    <text x="1588" y="452" class="comp-label" text-anchor="start" font-size="9">22 nF / 400V</text>
+    <text x="1588" y="465" class="comp-sub" text-anchor="start" font-size="9">Polipropileno</text>
 
     <!-- Nós do tanque LC -->
     <circle cx="1560" cy="520" r="5" fill="#f97316" stroke="#ffffff" stroke-width="1"/>
