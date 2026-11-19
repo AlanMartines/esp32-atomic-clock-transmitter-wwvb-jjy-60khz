@@ -557,7 +557,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   .kv:last-child{border-bottom:none;}
   .k{color:var(--muted);}
   .v{font-weight:600;text-align:right;word-break:break-all;}
-  .nmea{background:#0b0d10;border:1px solid var(--border);padding:8px;border-radius:6px;font-family:monospace;font-size:0.78rem;color:#a5f3fc;margin-top:8px;overflow-x:auto;white-space:nowrap;}
+  .nmea{background:#0b0d10;border:1px solid var(--border);padding:8px;border-radius:6px;font-family:monospace;font-size:0.78rem;color:#a5f3fc;white-space:pre-wrap;word-break:break-all;margin-block:8px 0;}
   select,input{width:100%;padding:9px;margin-top:6px;background:#0f1115;color:#fff;border:1px solid #334155;border-radius:6px;font-size:0.88rem;}
   .btns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;}
   button{flex:1;background:#0284c7;color:#fff;border:none;padding:10px 8px;border-radius:6px;font-size:0.82rem;font-weight:600;cursor:pointer;}
@@ -639,7 +639,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div class="kv"><span class="k">Posição (Lat / Lon)</span><span class="v" id="gpsPos">--</span></div>
       <div class="kv"><span class="k">Sentenças OK / Erros CS</span><span class="v" id="gpsFrames">--</span></div>
       <div class="kv"><span class="k">Uptime / RAM / Temp</span><span class="v" id="hwHealth">--</span></div>
-      <div class="nmea" id="nmeaRaw">$GPRMC...</div>
+      <pre class="nmea" id="nmeaRaw">$GPRMC...</pre>
       <label class="k" for="tzSel" style="display:block;margin-top:8px;">Fuso Horário Local (NVS):</label>
       <select id="tzSel" onchange="saveTz(this.value)"></select>
       <div class="btns">
