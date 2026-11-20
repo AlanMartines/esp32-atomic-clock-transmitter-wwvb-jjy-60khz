@@ -5,6 +5,8 @@
 #include <Preferences.h>
 #include <time.h>
 #include <sys/time.h>
+#include <esp_system.h>
+#include <esp_task_wdt.h>
 #include "driver/ledc.h"
 
 // ================= CONFIGURAÇÕES DE REDE =================
@@ -41,6 +43,8 @@ uint8_t nmeaIdx = 0;
 int gpsSatellites = 0;
 bool gpsFixValid = false;
 float gpsHdop = 99.9;
+float gpsAltM = 0.0;
+float gpsSpeedKmh = 0.0;
 char gpsLat[16] = "--";
 char gpsLon[16] = "--";
 unsigned long gpsBytesRead = 0;
@@ -54,6 +58,7 @@ Preferences prefs;
 int tzOffsetMinutes = -240; // Padrão: UTC-4 (Campo Grande / MAO)
 bool wifiScanRunning = false;
 bool bootCountCleared = false;
+unsigned long lastWifiReconnectAttempt = 0;
 
 // ================= CONTROLE DA PORTADORA 60 kHz ==========
 enum RfMode {
@@ -72,15 +77,18 @@ RfMode rfMode = RF_WWVB;
 TxPolicy txPolicy = TX_SMART;
 
 unsigned long burstEndMillis = 0;
+unsigned long calEndMillis = 0;
 bool startupBurstTriggered = false;
 int lastAutoScheduleKey = -1;
 
 uint8_t currentFrame[60];
 int lastEncodedMinute = -1;
 int currentSecond = 0;
-char currentBitLabel[28] = "OFF";
-char txStateLabel[36] = "Aguardando...";
+char currentBitLabel[32] = "OFF";
+char txStateLabel[44] = "Aguardando...";
+char frameSummary[64] = "--";
 bool carrierActiveNow = false;
+bool windowPermittedNow = false;
 
 // ================= CONTROLE DA CASCATA ===================
 enum TimeSource {
@@ -100,6 +108,7 @@ unsigned long lastAnySyncMillis  = 0;
 const unsigned long GPS_TTL_MS   = 15000UL;
 const unsigned long NTP_TTL_MS   = 3600000UL;
 const unsigned long BURST_DUR_MS = 600000UL; // 10 minutos
+const unsigned long CAL_MAX_MS   = 900000UL; // 15 minutos de segurança no modo CW
 
 // ================= PWM DIFERENCIAL 60 kHz (LEDC) =========
 void setupCarrier60kHz() {
@@ -166,7 +175,9 @@ void buildWwvbFrame(const struct tm* utc) {
   int min  = utc->tm_min;
   int hour = utc->tm_hour;
   int doy  = utc->tm_yday + 1;
-  int year = (utc->tm_year + 1900) % 100;
+  int fullYear = utc->tm_year + 1900;
+  int year = fullYear % 100;
+  bool leap = isLeapYear(fullYear);
 
   int m10 = min / 10, m1 = min % 10;
   currentFrame[1] = (m10 & 4) ? 1 : 0;
@@ -209,7 +220,11 @@ void buildWwvbFrame(const struct tm* utc) {
   currentFrame[52] = (y1  & 2) ? 1 : 0;
   currentFrame[53] = (y1  & 1) ? 1 : 0;
 
-  currentFrame[55] = isLeapYear(utc->tm_year + 1900) ? 1 : 0;
+  currentFrame[55] = leap ? 1 : 0;
+
+  snprintf(frameSummary, sizeof(frameSummary),
+           "UTC %02d:%02d | DOY %03d | Ano %02d | Bissexto: %s",
+           hour, min, doy, year, leap ? "Sim" : "Não");
 }
 
 // ================= CODIFICAÇÃO DE QUADRO JJY (UTC+9) =====
@@ -282,6 +297,10 @@ void buildJjyFrame(time_t nowUtc) {
   currentFrame[50] = (wday & 4) ? 1 : 0;
   currentFrame[51] = (wday & 2) ? 1 : 0;
   currentFrame[52] = (wday & 1) ? 1 : 0;
+
+  snprintf(frameSummary, sizeof(frameSummary),
+           "JST %02d:%02d | DOY %03d | Ano %02d | PA1:%d PA2:%d",
+           hour, min, doy, year, pa1, pa2);
 }
 
 // ================= MODULADOR EM TEMPO REAL (60 kHz) ======
@@ -293,36 +312,47 @@ void updateRfModulation() {
   unsigned long nowMs = millis();
 
   if (rfMode == RF_OFF) {
+    windowPermittedNow = false;
     setCarrierOutput(false);
     strcpy(currentBitLabel, "DESLIGADO");
     strcpy(txStateLabel, "Standby (RF Desligado)");
+    strcpy(frameSummary, "Portadora desligada");
     return;
   }
 
   if (rfMode == RF_CAL) {
-    setCarrierOutput(true);
-    strcpy(currentBitLabel, "CW 100% (SINTONIA)");
-    strcpy(txStateLabel, "Calibração Contínua Ativa");
-    return;
+    if (calEndMillis > 0 && nowMs > calEndMillis) {
+      rfMode = RF_WWVB;
+      calEndMillis = 0;
+      lastEncodedMinute = -1;
+    } else {
+      windowPermittedNow = true;
+      setCarrierOutput(true);
+      unsigned long remCal = (calEndMillis > nowMs) ? ((calEndMillis - nowMs) / 1000) : 0;
+      strcpy(currentBitLabel, "CW 100% (SINTONIA)");
+      snprintf(txStateLabel, sizeof(txStateLabel), "Calibração CW (%lum %02lus rest.)", remCal / 60, remCal % 60);
+      strcpy(frameSummary, "Portadora pura 60.000 Hz sem modulação");
+      return;
+    }
   }
 
   struct timeval tv;
   gettimeofday(&tv, nullptr);
 
   if (tv.tv_sec < 1700000000) {
+    windowPermittedNow = false;
     setCarrierOutput(false);
     strcpy(currentBitLabel, "AGUARD. HORA");
     strcpy(txStateLabel, "Bloqueado até sincronizar hora");
+    strcpy(frameSummary, "Aguardando referência válida...");
     return;
   }
 
-  // Dispara burst automático de 10 min na primeira vez que obtiver hora válida após ligar
   if (!startupBurstTriggered) {
     startupBurstTriggered = true;
     triggerBurst10Min();
   }
 
-  // Verifica janelas automáticas da madrugada no horário local (02:00, 03:00 e 04:00)
   time_t localEpoch = tv.tv_sec + (tzOffsetMinutes * 60);
   struct tm localTm;
   gmtime_r(&localEpoch, &localTm);
@@ -336,7 +366,6 @@ void updateRfModulation() {
     }
   }
 
-  // Decide se a janela de transmissão está aberta agora
   bool allowTx = (txPolicy == TX_CONTINUOUS);
   if (txPolicy == TX_SMART) {
     if (burstEndMillis > nowMs) {
@@ -351,11 +380,7 @@ void updateRfModulation() {
     strcpy(txStateLabel, "Transmissão Contínua (24h)");
   }
 
-  if (!allowTx) {
-    setCarrierOutput(false);
-    strcpy(currentBitLabel, "PAUSADO (JANELA)");
-    return;
-  }
+  windowPermittedNow = allowTx;
 
   struct tm utc;
   gmtime_r(&tv.tv_sec, &utc);
@@ -368,19 +393,25 @@ void updateRfModulation() {
     else if (rfMode == RF_JJY) buildJjyFrame(tv.tv_sec);
   }
 
+  if (!allowTx) {
+    setCarrierOutput(false);
+    strcpy(currentBitLabel, "PAUSADO (JANELA)");
+    return;
+  }
+
   uint8_t symbol = currentFrame[currentSecond];
   int ms = tv.tv_usec / 1000;
 
   if (rfMode == RF_WWVB) {
     int offDurationMs = (symbol == 0) ? 200 : ((symbol == 1) ? 500 : 800);
     setCarrierOutput(ms >= offDurationMs);
-    snprintf(currentBitLabel, sizeof(currentBitLabel), "S%02d: %s",
-             currentSecond, (symbol == 2) ? "MARCADOR (P)" : (symbol == 1 ? "BIT 1" : "BIT 0"));
+    snprintf(currentBitLabel, sizeof(currentBitLabel), "S%02d: %s (-%dms)",
+             currentSecond, (symbol == 2) ? "MARCADOR P" : (symbol == 1 ? "BIT 1" : "BIT 0"), offDurationMs);
   } else {
     int onDurationMs = (symbol == 0) ? 800 : ((symbol == 1) ? 500 : 200);
     setCarrierOutput(ms < onDurationMs);
-    snprintf(currentBitLabel, sizeof(currentBitLabel), "S%02d: %s",
-             currentSecond, (symbol == 2) ? "MARCADOR (M)" : (symbol == 1 ? "BIT 1" : "BIT 0"));
+    snprintf(currentBitLabel, sizeof(currentBitLabel), "S%02d: %s (+%dms)",
+             currentSecond, (symbol == 2) ? "MARCADOR M" : (symbol == 1 ? "BIT 1" : "BIT 0"), onDurationMs);
   }
 }
 
@@ -421,6 +452,17 @@ const char* getRfModeName(RfMode m) {
     case RF_JJY:  return "JJY 60 kHz (JST UTC+9)";
     case RF_CAL:  return "CALIBRAÇÃO (Onda Contínua 100%)";
     default:      return "DESLIGADO (Standby)";
+  }
+}
+
+const char* getResetReasonStr() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "Power-On";
+    case ESP_RST_SW:       return "SW Reset";
+    case ESP_RST_PANIC:    return "Panic";
+    case ESP_RST_WDT:      return "Watchdog";
+    case ESP_RST_BROWNOUT: return "Brownout";
+    default:               return "Boot";
   }
 }
 
@@ -478,18 +520,21 @@ void parseNmeaSentence(const char* line, unsigned long nowMs) {
   gpsValidSentences++;
 
   if (strncmp(line + 3, "GGA,", 4) == 0) {
-    char satStr[8], hdopStr[10];
+    char satStr[8], hdopStr[10], altStr[12];
     if (getNmeaField(line, 7, satStr, sizeof(satStr)) && satStr[0] != '\0') {
       gpsSatellites = atoi(satStr);
     }
     if (getNmeaField(line, 8, hdopStr, sizeof(hdopStr)) && hdopStr[0] != '\0') {
       gpsHdop = atof(hdopStr);
     }
+    if (getNmeaField(line, 9, altStr, sizeof(altStr)) && altStr[0] != '\0') {
+      gpsAltM = atof(altStr);
+    }
     return;
   }
 
   if (strncmp(line + 3, "RMC,", 4) == 0) {
-    char timeStr[16], statusStr[4], dateStr[10], latVal[14], ns[3], lonVal[14], ew[3];
+    char timeStr[16], statusStr[4], dateStr[10], latVal[14], ns[3], lonVal[14], ew[3], spdStr[12];
     getNmeaField(line, 1, timeStr, sizeof(timeStr));
     getNmeaField(line, 2, statusStr, sizeof(statusStr));
     getNmeaField(line, 9, dateStr, sizeof(dateStr));
@@ -501,8 +546,10 @@ void parseNmeaSentence(const char* line, unsigned long nowMs) {
       getNmeaField(line, 4, ns, sizeof(ns));
       getNmeaField(line, 5, lonVal, sizeof(lonVal));
       getNmeaField(line, 6, ew, sizeof(ew));
+      getNmeaField(line, 7, spdStr, sizeof(spdStr));
       if (latVal[0] != '\0') snprintf(gpsLat, sizeof(gpsLat), "%s %s", latVal, ns);
       if (lonVal[0] != '\0') snprintf(gpsLon, sizeof(gpsLon), "%s %s", lonVal, ew);
+      if (spdStr[0] != '\0') gpsSpeedKmh = atof(spdStr) * 1.852f;
 
       if (strlen(timeStr) >= 6 && strlen(dateStr) == 6 && (nowMs - lastGpsSyncMillis >= 1000)) {
         int hour  = (timeStr[0] - '0') * 10 + (timeStr[1] - '0');
@@ -528,6 +575,7 @@ void parseNmeaSentence(const char* line, unsigned long nowMs) {
     } else {
       strcpy(gpsLat, "--");
       strcpy(gpsLon, "--");
+      gpsSpeedKmh = 0.0;
     }
   }
 }
@@ -539,41 +587,101 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Minitorre Atômica JJY / WWVB</title>
+<title>Minitorre Atômica 60 kHz — WWVB / JJY</title>
 <style>
-  :root{--bg:#0f1115;--card:#181b22;--border:#262b36;--accent:#38bdf8;--ok:#4ade80;--warn:#facc15;--text:#e2e8f0;--muted:#94a3b8;}
+  :root{
+    --bg:#080b10;--card:#10151e;--card2:#161e2b;--border:#212c3e;
+    --accent:#38bdf8;--ok:#34d399;--warn:#fbbf24;--err:#f87171;
+    --text:#f1f5f9;--muted:#94a3b8;
+  }
   *{box-sizing:border-box;}
-  body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:16px;display:flex;justify-content:center;}
-  .wrap{max-width:840px;width:100%;}
-  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;}
-  h1{font-size:1.2rem;margin:0;color:var(--accent);}
-  .badge{background:#1e293b;border:1px solid var(--border);padding:4px 10px;border-radius:99px;font-size:0.78rem;color:var(--ok);}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;}
-  .card h2{margin:0 0 10px 0;font-size:0.9rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--accent);border-bottom:1px solid var(--border);padding-bottom:6px;}
-  .clock-big{font-size:1.55rem;font-weight:700;font-variant-numeric:tabular-nums;color:#fff;margin:4px 0;}
-  .clock-sub{font-size:0.95rem;color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:10px;}
-  .kv{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #20242e;font-size:0.86rem;gap:10px;}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(circle at top,#111827 0%,#080b10 65%);color:var(--text);margin:0;padding:16px 12px;display:flex;justify-content:center;min-height:100vh;}
+  .wrap{max-width:980px;width:100%;}
+  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;padding:12px 16px;background:var(--card);border:1px solid var(--border);border-radius:12px;flex-wrap:wrap;gap:10px;}
+  .brand{display:flex;align-items:center;gap:10px;}
+  .brand svg{width:24px;height:24px;color:var(--accent);flex-shrink:0;}
+  h1{font-size:1.1rem;margin:0;letter-spacing:-0.01em;color:#fff;}
+  .sub-h{font-size:0.75rem;color:var(--muted);}
+  .status-pills{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .pill{display:inline-flex;align-items:center;gap:6px;background:#0c1322;border:1px solid var(--border);padding:5px 11px;border-radius:99px;font-size:0.75rem;font-weight:600;color:var(--ok);}
+  .led-dot{width:9px;height:9px;border-radius:50%;background:#334155;transition:all .1s;}
+  .led-dot.on{background:#38bdf8;box-shadow:0 0 10px #38bdf8,0 0 18px #38bdf8;}
+  #toast{margin-bottom:10px;font-size:0.83rem;color:var(--ok);min-height:1.2em;text-align:center;font-weight:600;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px;}
+  @media(max-width:440px){.grid{grid-template-columns:1fr;}}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:15px;box-shadow:0 8px 24px rgba(0,0,0,.28);}
+  .card.full{grid-column:1 / -1;}
+  .card-hd{display:flex;align-items:center;justify-content:space-between;margin:0 0 12px 0;padding-bottom:8px;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap;}
+  .card-hd h2{display:flex;align-items:center;gap:7px;margin:0;font-size:0.82rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent);}
+  .card-hd svg{width:16px;height:16px;color:var(--accent);}
+  .tag{font-size:0.72rem;color:var(--muted);background:var(--card2);padding:2px 8px;border-radius:6px;border:1px solid var(--border);}
+  .clock-hero{background:linear-gradient(135deg,#0d1526,#151f32);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;}
+  .clock-big{font-size:1.72rem;font-weight:800;font-variant-numeric:tabular-nums;color:#fff;letter-spacing:0.02em;}
+  .clock-date{font-size:0.8rem;color:var(--accent);font-weight:600;}
+  .clock-sub{font-size:0.8rem;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right;}
+  .kv{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(33,44,62,.65);font-size:0.83rem;gap:10px;}
   .kv:last-child{border-bottom:none;}
   .k{color:var(--muted);}
-  .v{font-weight:600;text-align:right;word-break:break-all;}
-  .nmea{background:#0b0d10;border:1px solid var(--border);padding:8px;border-radius:6px;font-family:monospace;font-size:0.78rem;color:#a5f3fc;white-space:pre-wrap;word-break:break-all;margin-block:8px 0;}
-  select,input{width:100%;padding:9px;margin-top:6px;background:#0f1115;color:#fff;border:1px solid #334155;border-radius:6px;font-size:0.88rem;}
+  .v{font-weight:600;text-align:right;word-break:break-word;color:#e2e8f0;}
+  .badge-inline{display:inline-block;padding:1px 6px;border-radius:4px;font-size:0.72rem;margin-left:5px;}
+  .q-good{background:rgba(52,211,153,.15);color:#34d399;border:1px solid rgba(52,211,153,.35);}
+  .q-mid{background:rgba(251,191,36,.15);color:#fbbf24;border:1px solid rgba(251,191,36,.35);}
+  .q-bad{background:rgba(248,113,113,.15);color:#f87171;border:1px solid rgba(248,113,113,.35);}
+  .prog-wrap{width:100%;height:6px;background:#0a0e16;border-radius:99px;overflow:hidden;margin:8px 0 4px 0;border:1px solid var(--border);}
+  .prog-bar{height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--ok));transition:width .4s ease;}
+  .nmea{background:#06090e;border:1px solid var(--border);padding:8px 10px;border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.74rem;color:#7dd3fc;white-space:pre-wrap;word-break:break-all;margin-top:8px;}
+  select,input{width:100%;padding:9px 10px;margin-top:6px;background:#080b10;color:#fff;border:1px solid #2b384d;border-radius:8px;font-size:0.83rem;outline:none;}
+  select:focus,input:focus{border-color:var(--accent);}
   .btns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;}
-  button{flex:1;background:#0284c7;color:#fff;border:none;padding:10px 8px;border-radius:6px;font-size:0.82rem;font-weight:600;cursor:pointer;}
-  button.sec{background:#272c38;}
+  button{flex:1;background:#0284c7;color:#fff;border:1px solid rgba(255,255,255,.08);padding:9px 10px;border-radius:8px;font-size:0.79rem;font-weight:600;cursor:pointer;transition:all .15s;}
+  button:hover{filter:brightness(1.1);}
+  button.sec{background:#1c2536;color:#cbd5e1;}
   button.warn{background:#b45309;}
   button.off{background:#7f1d1d;}
-  button.active-rf{outline:2px solid var(--ok);background:#065f46;}
-  button:active{opacity:0.85;}
-  #toast{margin-bottom:10px;font-size:0.88rem;color:var(--ok);min-height:1.3em;text-align:center;font-weight:600;}
+  button.active-rf{outline:2px solid var(--ok);background:#065f46;color:#fff;}
+  button:disabled{opacity:0.55;cursor:wait;}
+
+  /* Osciloscópio AM */
+  .scope-ctrls{display:flex;gap:6px;align-items:center;}
+  .scope-btn{flex:none;padding:3px 9px;font-size:0.72rem;border-radius:6px;background:#1c2536;color:#cbd5e1;border:1px solid #2b384d;}
+  .scope-btn.on{background:#0284c7;color:#fff;border-color:#38bdf8;}
+  .scope-btn.hold{background:#b45309;color:#fff;border-color:#fbbf24;}
+  .scope-box{position:relative;background:#05080c;border:1px solid #1e293b;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 24px rgba(0,0,0,.78);}
+  #scopeCanvas{display:block;width:100%;height:160px;}
+  .scope-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 12px;background:#0a0f18;border-top:1px solid #1e293b;font-family:ui-monospace,monospace;font-size:0.73rem;color:#94a3b8;}
+  .scope-bar strong{color:#38bdf8;}
+
+  /* Matriz de 60 Bits do Quadro Atômico */
+  .frame-meta{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;font-size:0.79rem;}
+  .frame-legend{display:flex;gap:12px;font-size:0.74rem;color:var(--muted);}
+  .lg-item{display:inline-flex;align-items:center;gap:5px;}
+  .sw{width:10px;height:10px;border-radius:3px;display:inline-block;}
+  .sw-0{background:#1e293b;border:1px solid #334155;}
+  .sw-1{background:#0284c7;}
+  .sw-2{background:#d97706;}
+  .bits-grid{display:grid;grid-template-columns:repeat(15,1fr);gap:4px;}
+  @media(max-width:600px){.bits-grid{grid-template-columns:repeat(10,1fr);}}
+  .bit-cell{background:#1e293b;border:1px solid #334155;border-radius:5px;padding:4px 2px;text-align:center;font-family:monospace;font-size:0.68rem;color:#94a3b8;transition:transform .1s,box-shadow .1s;}
+  .bit-cell.b1{background:rgba(2,132,199,.35);border-color:#38bdf8;color:#e0f2fe;}
+  .bit-cell.b2{background:rgba(217,119,6,.35);border-color:#fbbf24;color:#fef3c7;font-weight:700;}
+  .bit-cell.cur{transform:scale(1.12);box-shadow:0 0 10px var(--ok);border-color:var(--ok);background:#065f46;color:#fff;font-weight:800;z-index:2;}
+  .bit-val{display:block;font-size:0.72rem;font-weight:700;margin-top:1px;}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>Minitorre Atômica JJY / WWVB (60 kHz)</h1>
-    <span class="badge" id="srcBadge">Carregando...</span>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+      <div>
+        <h1>Minitorre Atômica 60 kHz</h1>
+        <div class="sub-h">Emissor Horário WWVB / JJY • ESP32 + L9110S + NEO-6M</div>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span class="pill"><span class="led-dot" id="carrierLed"></span><span id="carrierTxt">RF STANDBY</span></span>
+      <span class="pill" id="srcBadge">Carregando...</span>
+    </div>
   </header>
 
   <div id="toast"></div>
@@ -581,10 +689,14 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   <div class="grid">
     <!-- CARD 1: TRANSMISSÃO RF 60 kHz -->
     <div class="card">
-      <h2>Transmissor RF 60 kHz (Ponte H L9110S)</h2>
+      <div class="card-hd">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>Estágio RF 60 kHz</h2>
+        <span class="tag">Ponte H 180°</span>
+      </div>
       <div class="kv"><span class="k">Protocolo Ativo</span><span class="v" id="rfModeLabel">--</span></div>
-      <div class="kv"><span class="k">Estado da Janela</span><span class="v" id="txState">--</span></div>
-      <div class="kv"><span class="k">Modulação / LED GPIO 2</span><span class="v" id="rfBit">--</span></div>
+      <div class="kv"><span class="k">Janela de Emissão</span><span class="v" id="txState">--</span></div>
+      <div class="prog-wrap"><div class="prog-bar" id="burstBar"></div></div>
+      <div class="kv"><span class="k">Pulso Atual (GPIO 2)</span><span class="v" id="rfBit">--</span></div>
       <div class="btns">
         <button id="btnWwvb" onclick="setRf(1)">WWVB (Citizen MAO)</button>
         <button id="btnJjy" class="sec" onclick="setRf(2)">JJY (Japão +9)</button>
@@ -594,32 +706,103 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <button id="btnOff" class="off" onclick="setRf(0)">Desligar RF</button>
       </div>
       <div class="btns">
-        <button onclick="burst10()">Transmitir Agora (10 min)</button>
+        <button onclick="burst10()">Irradiar Agora (Burst 10 min)</button>
       </div>
       <div class="btns">
-        <button id="btnPolSmart" class="sec" onclick="setPolicy(1)">Modo Inteligente (02h/03h/04h)</button>
-        <button id="btnPolCont" class="sec" onclick="setPolicy(0)">Modo Contínuo (24h)</button>
+        <button id="btnPolSmart" class="sec" onclick="setPolicy(1)">Inteligente (02h/03h/04h)</button>
+        <button id="btnPolCont" class="sec" onclick="setPolicy(0)">Contínuo (24h)</button>
       </div>
     </div>
 
     <!-- CARD 2: RELÓGIO E CASCATA -->
     <div class="card">
-      <h2>Tempo & Cascata de Sincronismo</h2>
-      <div class="clock-big" id="localTime">--:--:--</div>
-      <div class="clock-sub" id="utcTime">Base RF: --/--/---- --:--:--</div>
-      <div class="kv"><span class="k">Fonte Ativa</span><span class="v" id="srcName">--</span></div>
+      <div class="card-hd">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>Base de Tempo & Cascata</h2>
+        <span class="tag" id="tzBadge">UTC-04:00</span>
+      </div>
+      <div class="clock-hero">
+        <div>
+          <div class="clock-big" id="localTime">--:--:--</div>
+          <div class="clock-date" id="localDate">--/--/----</div>
+        </div>
+        <div class="clock-sub">
+          <div style="color:#cbd5e1;font-weight:600;">Referência Atômica</div>
+          <div id="utcTime">--/--/---- --:--:-- UTC</div>
+        </div>
+      </div>
+      <div class="kv"><span class="k">Fonte Prioritária Ativa</span><span class="v" id="srcName">--</span></div>
       <div class="kv"><span class="k">Último Sincronismo</span><span class="v" id="lastSync">--</span></div>
-      <div class="kv"><span class="k">Fuso Local Salvo (NVS)</span><span class="v" id="tzLabel">--</span></div>
-      <div class="kv"><span class="k">Endereço mDNS</span><span class="v">http://minitorre.local</span></div>
+      <div class="kv"><span class="k">Acesso Local / AP</span><span class="v">http://minitorre.local</span></div>
+      <label class="k" for="tzSel" style="display:block;margin-top:8px;">Fuso Horário Local (Salvo na NVS):</label>
+      <select id="tzSel" onchange="saveTz(this.value)"></select>
+      <div class="btns">
+        <button class="sec" onclick="syncBrowser()">Sincronizar Navegador</button>
+        <button class="sec" onclick="forceNtp()">Consultar NTP</button>
+      </div>
     </div>
 
-    <!-- CARD 3: GERENCIADOR DE WI-FI DINÂMICO -->
+    <!-- CARD 3: OSCILOSCÓPIO DE ENVOLTÓRIA AM (60 kHz) -->
+    <div class="card full">
+      <div class="card-hd">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Osciloscópio de Envoltória AM (60 kHz)</h2>
+        <div class="scope-ctrls">
+          <button class="scope-btn" id="scZ4" onclick="setScopeZoom(4)">0,5s/div</button>
+          <button class="scope-btn on" id="scZ8" onclick="setScopeZoom(8)">1,0s/div</button>
+          <button class="scope-btn" id="scZ16" onclick="setScopeZoom(16)">2,0s/div</button>
+          <button class="scope-btn" id="scHold" onclick="toggleScopeHold()">HOLD</button>
+        </div>
+      </div>
+      <div class="scope-box">
+        <canvas id="scopeCanvas"></canvas>
+        <div class="scope-bar">
+          <span>CH1 (GPIO 18/19): <strong id="scopeCh1">STANDBY</strong></span>
+          <span>Pulso: <strong id="scopePulse">--</strong></span>
+          <span>Portadora: <strong>60.000 Hz (~10 Vpp)</strong></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- CARD 4: MATRIZ DE BITS DO QUADRO ATÔMICO (60s) -->
+    <div class="card full">
+      <div class="card-hd">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>Quadro Horário Codificado (60 Segundos)</h2>
+        <span class="tag" id="frameSummary">--</span>
+      </div>
+      <div class="frame-meta">
+        <span>Cada célula representa 1 segundo da portadora de 60 kHz modulada em amplitude (AM).</span>
+        <div class="frame-legend">
+          <span class="lg-item"><i class="sw sw-0"></i>Bit 0</span>
+          <span class="lg-item"><i class="sw sw-1"></i>Bit 1</span>
+          <span class="lg-item"><i class="sw sw-2"></i>Marcador (P/M)</span>
+        </div>
+      </div>
+      <div class="bits-grid" id="bitsGrid"></div>
+    </div>
+
+    <!-- CARD 5: TELEMETRIA GPS -->
     <div class="card">
-      <h2>Conexão Wi-Fi (Salva na Flash)</h2>
-      <div class="kv"><span class="k">Rede Conectada</span><span class="v" id="staInfo">--</span></div>
-      <div class="kv"><span class="k">AP Direto (Fallback)</span><span class="v" id="apInfo">--</span></div>
+      <div class="card-hd">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>Receptor GPS (u-blox NEO-6M)</h2>
+        <span class="tag" id="gpsFixBadge">--</span>
+      </div>
+      <div class="kv"><span class="k">Satélites / Precisão HDOP</span><span class="v" id="gpsSats">--</span></div>
+      <div class="kv"><span class="k">Coordenadas (Lat / Lon)</span><span class="v" id="gpsPos">--</span></div>
+      <div class="kv"><span class="k">Altitude / Velocidade</span><span class="v" id="gpsAltSpd">--</span></div>
+      <div class="kv"><span class="k">Sentenças NMEA (OK / Err / Bytes)</span><span class="v" id="gpsFrames">--</span></div>
+      <pre class="nmea" id="nmeaRaw">$GPRMC...</pre>
+    </div>
+
+    <!-- CARD 6: WI-FI & SAÚDE DO HARDWARE -->
+    <div class="card">
+      <div class="card-hd">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>Rede Wi-Fi & Diagnóstico ESP32</h2>
+        <span class="tag" id="uptimeTag">--</span>
+      </div>
+      <div class="kv"><span class="k">Roteador (STA)</span><span class="v" id="staInfo">--</span></div>
+      <div class="kv"><span class="k">Ponto de Acesso (AP)</span><span class="v" id="apInfo">--</span></div>
+      <div class="kv"><span class="k">Hardware (RAM / Temp / Reset)</span><span class="v" id="hwHealth">--</span></div>
       <div class="btns">
-        <button class="sec" id="btnScan" onclick="scanWifi()">Buscar Redes Wi-Fi</button>
+        <button class="sec" id="btnScan" onclick="scanWifi()">Buscar Redes Wi-Fi 2.4 GHz</button>
       </div>
       <select id="wifiList" onchange="document.getElementById('wifiSsid').value=this.value">
         <option value="">-- Clique em Buscar Redes ou digite abaixo --</option>
@@ -627,24 +810,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <input type="text" id="wifiSsid" placeholder="Nome da Rede (SSID)">
       <input type="password" id="wifiPass" placeholder="Senha do Wi-Fi (vazio se aberta)">
       <div class="btns">
-        <button onclick="connectWifi()">Conectar e Salvar Wi-Fi</button>
-      </div>
-    </div>
-
-    <!-- CARD 4: TELEMETRIA GPS & SAÚDE HARDWARE -->
-    <div class="card">
-      <h2>GPS (NEO-6M) & Hardware</h2>
-      <div class="kv"><span class="k">Status Fix Satélite</span><span class="v" id="gpsFix">--</span></div>
-      <div class="kv"><span class="k">Satélites / HDOP</span><span class="v" id="gpsSats">--</span></div>
-      <div class="kv"><span class="k">Posição (Lat / Lon)</span><span class="v" id="gpsPos">--</span></div>
-      <div class="kv"><span class="k">Sentenças OK / Erros CS</span><span class="v" id="gpsFrames">--</span></div>
-      <div class="kv"><span class="k">Uptime / RAM / Temp</span><span class="v" id="hwHealth">--</span></div>
-      <pre class="nmea" id="nmeaRaw">$GPRMC...</pre>
-      <label class="k" for="tzSel" style="display:block;margin-top:8px;">Fuso Horário Local (NVS):</label>
-      <select id="tzSel" onchange="saveTz(this.value)"></select>
-      <div class="btns">
-        <button class="sec" onclick="syncBrowser()">Hora Navegador</button>
-        <button class="sec" onclick="forceNtp()">Forçar NTP</button>
+        <button onclick="connectWifi()">Conectar e Salvar na Flash</button>
       </div>
     </div>
   </div>
@@ -652,21 +818,79 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 
 <script>
 const tzZones = [
-  [-480,"UTC-08:00 (Pacífico/LA)"],[-420,"UTC-07:00 (Denver)"],[-360,"UTC-06:00 (Chicago)"],
-  [-300,"UTC-05:00 (Nova York)"],[-240,"UTC-04:00 (Campo Grande / Manaus / MAO)"],
-  [-180,"UTC-03:00 (Brasília / São Paulo)"],[0,"UTC+00:00 (Londres / Lisboa)"],
-  [60,"UTC+01:00 (Berlim / Paris)"],[540,"UTC+09:00 (Tóquio / Seul - JST)"]
+  [-600, "UTC-10:00 — Honolulu"],
+  [-540, "UTC-09:00 — Anchorage, Juneau, Nome, Sitka"],
+  [-480, "UTC-08:00 — Los Angeles, Vancouver, Tijuana, Whitehorse"],
+  [-420, "UTC-07:00 — Denver, Phoenix, Edmonton, Boise, Chihuahua, Hermosillo"],
+  [-360, "UTC-06:00 — Chicago, Cidade do México, Monterrey, Winnipeg, Guatemala, Manágua, Tegucigalpa"],
+  [-300, "UTC-05:00 — Nova Iorque, Detroit, Indianápolis, Toronto, Bogotá, Lima, Panamá, Havana, Rio Branco, Eirunepé"],
+  [-240, "UTC-04:00 — Campo Grande, Cuiabá, Manaus, Boa Vista, Porto Velho, La Paz, Caracas, Santo Domingo, Halifax"],
+  [-180, "UTC-03:00 — Brasília, São Paulo, Recife, Belém, Fortaleza, Buenos Aires, Santiago, Montevidéu, Assunção"],
+  [0,    "UTC+00:00 — Londres, Lisboa, Dublin, Casablanca, Acra, Dacar, Reiquiavique"],
+  [60,   "UTC+01:00 — Berlim, Paris, Madrid, Roma, Zurique, Bruxelas, Amesterdão, Viena, Praga, Varsóvia, Luanda, Lagos"],
+  [120,  "UTC+02:00 — Atenas, Cairo, Jerusalém, Joanesburgo, Helsínquia, Bucareste, Sófia, Kiev / Uzhhorod, Trípoli"],
+  [180,  "UTC+03:00 — Moscou, Istambul, Riade, Bagdá, Nairóbi, Adis Abeba, Kuwait, Doha / Amã, Minsk"],
+  [210,  "UTC+03:30 — Teerã"],
+  [240,  "UTC+04:00 — Dubai, Bacu, Mascate, Tiblíssi, Yerevan, Samara"],
+  [270,  "UTC+04:30 — Cabul"],
+  [300,  "UTC+05:00 — Carachi, Tashkent, Samarcanda, Yekaterinburg, Dushanbe, Asgabate"],
+  [330,  "UTC+05:30 — Calcutá, Colombo"],
+  [345,  "UTC+05:45 — Catmandu"],
+  [360,  "UTC+06:00 — Daca, Almaty, Bisqueque, Omsk, Thimbu"],
+  [390,  "UTC+06:30 — Rangum"],
+  [420,  "UTC+07:00 — Bancoque, Jacarta, Pontianak, Pnom Pene, Vienciana, Novosibirsk, Krasnoyarsk"],
+  [480,  "UTC+08:00 — Xangai, Taipé, Manila, Kuala Lumpur, Perth, Macassar, Irkutsk, Urumqi"],
+  [540,  "UTC+09:00 — Tóquio, Seul, Pionguiangue, Díli, Yakutsk, Jayapura"],
+  [570,  "UTC+09:30 — Darwin"],
+  [600,  "UTC+10:00 — Brisbane, Vladivostok, Port Moresby"],
+  [630,  "UTC+10:30 — Adelaide, Broken Hill"],
+  [660,  "UTC+11:00 — Sydney, Melbourne, Hobart, Nouméa, Magadan"],
+  [720,  "UTC+12:00 — Anadyr"],
+  [780,  "UTC+13:00 — Auckland, Estação McMurdo"]
 ];
+
+let scopeState = { rfMode: 0, txAllowed: false, frameBits: '', curSec: 0, syncPerf: 0, zoomSec: 8, hold: false, frozenTotalMs: 0 };
+let scanTries = 0;
+
+function setScopeZoom(sec){
+  scopeState.zoomSec = sec;
+  ['scZ4','scZ8','scZ16'].forEach(id=>document.getElementById(id).classList.remove('on'));
+  document.getElementById('scZ'+sec).classList.add('on');
+}
+
+function toggleScopeHold(){
+  scopeState.hold = !scopeState.hold;
+  const btn = document.getElementById('scHold');
+  btn.classList.toggle('hold', scopeState.hold);
+  btn.innerText = scopeState.hold ? 'PAUSADO' : 'HOLD';
+  if(scopeState.hold){
+    scopeState.frozenTotalMs = (scopeState.curSec * 1000) + (performance.now() - scopeState.syncPerf);
+  }
+}
+
+function initBitsGrid(){
+  const g = document.getElementById('bitsGrid');
+  let html = '';
+  for(let i=0;i<60;i++){
+    const s = i < 10 ? '0'+i : ''+i;
+    html += '<div class="bit-cell" id="bc'+i+'">'+s+'<span class="bit-val" id="bv'+i+'">-</span></div>';
+  }
+  g.innerHTML = html;
+}
 
 function buildTzSelect(currentMins){
   const sel = document.getElementById('tzSel');
-  if(sel.options.length > 0) { sel.value = currentMins; return; }
-  tzZones.forEach(([m, label]) => {
-    const opt = document.createElement('option');
-    opt.value = m; opt.textContent = label;
-    if(m === currentMins) opt.selected = true;
-    sel.appendChild(opt);
-  });
+  if(sel.options.length === 0){
+    tzZones.forEach(([m, label]) => {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = label;
+      sel.appendChild(opt);
+    });
+  }
+  if(document.activeElement !== sel){
+    sel.value = currentMins;
+  }
 }
 
 function showMsg(t){ document.getElementById('toast').innerText = t; }
@@ -675,21 +899,30 @@ function scanWifi(){
   const btn = document.getElementById('btnScan');
   btn.disabled = true;
   btn.innerText = 'Escaneando canais...';
-  showMsg('Buscando redes 2.4 GHz em segundo plano...');
+  scanTries = 0;
+  showMsg('Buscando redes 2.4 GHz (filtrando melhor sinal)...');
   pollScan();
 }
 
 function pollScan(){
+  scanTries++;
   fetch('/api/wifi-scan').then(r=>r.json()).then(d=>{
     if(d.status === 'scanning'){
-      setTimeout(pollScan, 600);
+      if(scanTries < 18){
+        setTimeout(pollScan, 600);
+      } else {
+        const btn = document.getElementById('btnScan');
+        btn.disabled = false;
+        btn.innerText = 'Buscar Redes Wi-Fi 2.4 GHz';
+        showMsg('Tempo esgotado na varredura. Tente clicar novamente.');
+      }
       return;
     }
     const btn = document.getElementById('btnScan');
     btn.disabled = false;
-    btn.innerText = 'Buscar Redes Wi-Fi';
+    btn.innerText = 'Buscar Redes Wi-Fi 2.4 GHz';
     const sel = document.getElementById('wifiList');
-    sel.innerHTML = '<option value="">-- Selecione uma rede (' + d.networks.length + ' encontradas) --</option>';
+    sel.innerHTML = '<option value="">-- Selecione uma rede (' + d.networks.length + ' únicas) --</option>';
     d.networks.forEach(n => {
       const opt = document.createElement('option');
       opt.value = n.ssid;
@@ -699,7 +932,8 @@ function pollScan(){
     showMsg('Varredura concluída: ' + d.networks.length + ' redes encontradas.');
   }).catch(()=>{
     document.getElementById('btnScan').disabled = false;
-    document.getElementById('btnScan').innerText = 'Buscar Redes Wi-Fi';
+    document.getElementById('btnScan').innerText = 'Buscar Redes Wi-Fi 2.4 GHz';
+    showMsg('Falha de comunicação durante a busca.');
   });
 }
 
@@ -740,12 +974,172 @@ function forceNtp(){
   fetch('/force-ntp').then(r=>r.text()).then(t=>{ showMsg(t); fetchStatus(); });
 }
 
+function evalCarrierAt(secIdx, msInSec){
+  if(scopeState.rfMode === 0 || !scopeState.txAllowed) return false;
+  if(scopeState.rfMode === 3) return true;
+  if(!scopeState.frameBits || scopeState.frameBits.length !== 60) return false;
+  const s = ((secIdx % 60) + 60) % 60;
+  const sym = scopeState.frameBits[s];
+  if(scopeState.rfMode === 1){
+    const offMs = (sym === '0') ? 200 : ((sym === '1') ? 500 : 800);
+    return msInSec >= offMs;
+  } else {
+    const onMs = (sym === '0') ? 800 : ((sym === '1') ? 500 : 200);
+    return msInSec < onMs;
+  }
+}
+
+function drawScope(){
+  if(document.hidden){
+    requestAnimationFrame(drawScope);
+    return;
+  }
+  const canvas = document.getElementById('scopeCanvas');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if(canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)){
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.save();
+  ctx.scale(dpr, dpr);
+
+  ctx.fillStyle = '#05080c';
+  ctx.fillRect(0, 0, w, h);
+
+  const divsX = 8;
+  const divsY = 4;
+  ctx.strokeStyle = '#121b2a';
+  ctx.lineWidth = 1;
+  for(let i=1;i<divsX;i++){
+    const x = (w / divsX) * i;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+  for(let j=1;j<divsY;j++){
+    const y = (h / divsY) * j;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+
+  const totalMsNow = scopeState.hold
+    ? scopeState.frozenTotalMs
+    : ((scopeState.curSec * 1000) + (performance.now() - scopeState.syncPerf));
+  const windowMs = scopeState.zoomSec * 1000;
+
+  const yHigh = 24;
+  const yLow  = h - 24;
+  const yMid  = (yHigh + yLow) / 2;
+
+  ctx.fillStyle = '#475569';
+  ctx.font = '10px monospace';
+  ctx.fillText('+5Vpp (ON)', 8, yHigh - 6);
+  ctx.fillText('0V (CORTE)', 8, yLow + 14);
+
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+  for(let px = 0; px < w; px += 2){
+    const tSample = totalMsNow - ((w - px) / w) * windowMs;
+    const secIdx = Math.floor(tSample / 1000);
+    const msInSec = ((tSample % 1000) + 1000) % 1000;
+    if(evalCarrierAt(secIdx, msInSec)){
+      ctx.fillRect(px, yHigh, 2, yLow - yHigh);
+      if((px % 4) === 0){
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+        ctx.fillRect(px, yHigh + 3, 1, yLow - yHigh - 6);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      }
+    }
+  }
+
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2.2;
+  ctx.shadowColor = '#38bdf8';
+  ctx.shadowBlur = 6;
+  ctx.beginPath();
+  let prevState = null;
+  for(let px = 0; px <= w; px += 2){
+    const tSample = totalMsNow - ((w - px) / w) * windowMs;
+    const secIdx = Math.floor(tSample / 1000);
+    const msInSec = ((tSample % 1000) + 1000) % 1000;
+    const on = evalCarrierAt(secIdx, msInSec);
+    const y = on ? yHigh : yLow;
+    if(px === 0){
+      ctx.moveTo(px, y);
+    } else {
+      if(on !== prevState) ctx.lineTo(px, prevState ? yHigh : yLow);
+      ctx.lineTo(px, y);
+    }
+    prevState = on;
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  const firstSec = Math.floor((totalMsNow - windowMs) / 1000);
+  const lastSec  = Math.floor(totalMsNow / 1000);
+  ctx.font = '10px monospace';
+  for(let s = firstSec + 1; s <= lastSec; s++){
+    const tBorder = s * 1000;
+    const px = w - ((totalMsNow - tBorder) / windowMs) * w;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+    ctx.setLineDash([]);
+    const sMod = ((s % 60) + 60) % 60;
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('S' + (sMod < 10 ? '0'+sMod : sMod), px + 3, yMid - 4);
+  }
+
+  const liveTotalMs = (scopeState.curSec * 1000) + (performance.now() - scopeState.syncPerf);
+  const liveSecMod = ((Math.floor(liveTotalMs / 1000) % 60) + 60) % 60;
+  const nowOn = evalCarrierAt(Math.floor(liveTotalMs / 1000), ((liveTotalMs % 1000) + 1000) % 1000);
+
+  const led = document.getElementById('carrierLed');
+  const cTxt = document.getElementById('carrierTxt');
+  const ch1 = document.getElementById('scopeCh1');
+  if(nowOn){
+    led.classList.add('on');
+    cTxt.innerText = '60 kHz ATIVO';
+    ch1.innerText = 'PORTADORA ON';
+    ch1.style.color = '#34d399';
+  } else {
+    led.classList.remove('on');
+    cTxt.innerText = (scopeState.rfMode === 0 || !scopeState.txAllowed) ? 'RF STANDBY' : 'CORTE AM (0V)';
+    ch1.innerText = (scopeState.rfMode === 0 || !scopeState.txAllowed) ? 'STANDBY' : 'CORTE (LOW)';
+    ch1.style.color = '#fbbf24';
+  }
+
+  if(scopeState.frameBits && scopeState.frameBits.length === 60){
+    const prevCur = document.querySelector('.bit-cell.cur');
+    const targetCur = document.getElementById('bc' + liveSecMod);
+    if(targetCur && prevCur !== targetCur){
+      if(prevCur) prevCur.classList.remove('cur');
+      targetCur.classList.add('cur');
+    }
+  }
+
+  ctx.restore();
+  requestAnimationFrame(drawScope);
+}
+
+function qualityBadge(val, goodCond, midCond, label){
+  const cls = goodCond ? 'q-good' : (midCond ? 'q-mid' : 'q-bad');
+  return '<span class="badge-inline ' + cls + '">' + label + '</span>';
+}
+
 function fetchStatus(){
   fetch('/api/status').then(r=>r.json()).then(d=>{
+    scopeState.rfMode = d.rfMode;
+    scopeState.txAllowed = d.txAllowed;
+    scopeState.frameBits = d.frameBits || '';
+    scopeState.curSec = d.curSec || 0;
+    scopeState.syncPerf = performance.now();
+
     document.getElementById('srcBadge').innerText = d.srcShort;
     document.getElementById('rfModeLabel').innerText = d.rfModeLabel;
     document.getElementById('txState').innerText = d.txState;
+    document.getElementById('burstBar').style.width = d.burstPct + '%';
     document.getElementById('rfBit').innerText = d.rfBit;
+    document.getElementById('scopePulse').innerText = d.rfBit;
 
     ['btnOff','btnWwvb','btnJjy','btnCal'].forEach(id=>document.getElementById(id).classList.remove('active-rf'));
     if(d.rfMode===0) document.getElementById('btnOff').classList.add('active-rf');
@@ -757,21 +1151,44 @@ function fetchStatus(){
     document.getElementById('btnPolCont').classList.toggle('active-rf', d.txPolicy===0);
 
     document.getElementById('localTime').innerText = d.localTime;
-    document.getElementById('utcTime').innerText = 'Base RF: ' + d.utcTime;
+    document.getElementById('localDate').innerText = d.localDate;
+    document.getElementById('utcTime').innerText = d.utcTime;
     document.getElementById('srcName').innerText = d.srcName;
     document.getElementById('lastSync').innerText = d.lastSync;
-    document.getElementById('tzLabel').innerText = d.tzLabel;
+    document.getElementById('tzBadge').innerText = d.tzLabel;
 
-    document.getElementById('gpsFix').innerText = d.gpsFix ? 'TRAVADO (Valid A)' : 'BUSCANDO (Void V)';
-    document.getElementById('gpsFix').style.color = d.gpsFix ? '#4ade80' : '#facc15';
-    document.getElementById('gpsSats').innerText = d.gpsSats + ' sats | HDOP: ' + d.gpsHdop;
+    document.getElementById('frameSummary').innerText = d.frameSummary;
+    if(d.frameBits && d.frameBits.length === 60){
+      for(let i=0;i<60;i++){
+        const ch = d.frameBits[i];
+        const cell = document.getElementById('bc'+i);
+        const val = document.getElementById('bv'+i);
+        cell.className = 'bit-cell' + (ch==='1' ? ' b1' : (ch==='2' ? ' b2' : '')) + (i===d.curSec ? ' cur' : '');
+        val.innerText = (ch==='2') ? 'P' : ch;
+      }
+    }
+
+    const fixB = document.getElementById('gpsFixBadge');
+    fixB.innerText = d.gpsFix ? 'FIX TRAVADO (A)' : 'BUSCANDO (V)';
+    fixB.style.color = d.gpsFix ? '#34d399' : '#fbbf24';
+    const hdopNum = parseFloat(d.gpsHdop);
+    const hdopTag = (d.gpsFix && hdopNum <= 2.5) ? qualityBadge(hdopNum, true, false, 'Ótimo')
+                  : (d.gpsFix && hdopNum <= 5.0) ? qualityBadge(hdopNum, false, true, 'Médio')
+                  : qualityBadge(hdopNum, false, false, 'Fraco');
+    document.getElementById('gpsSats').innerHTML = d.gpsSats + ' sats | HDOP ' + d.gpsHdop + hdopTag;
     document.getElementById('gpsPos').innerText = d.gpsPos;
-    document.getElementById('gpsFrames').innerText = d.gpsOk + ' OK / ' + d.gpsErr + ' err';
+    document.getElementById('gpsAltSpd').innerText = d.gpsAlt + ' m | ' + d.gpsSpd + ' km/h';
+    document.getElementById('gpsFrames').innerText = d.gpsOk + ' OK / ' + d.gpsErr + ' err (' + d.gpsBytes + ' B)';
     document.getElementById('nmeaRaw').innerText = d.nmeaRaw;
 
-    document.getElementById('staInfo').innerText = d.staInfo + ' (' + d.rssi + ')';
+    const rssiNum = parseInt(d.rssi);
+    const rssiTag = !isNaN(rssiNum)
+      ? qualityBadge(rssiNum, rssiNum >= -65, rssiNum >= -78, rssiNum >= -65 ? 'Forte' : (rssiNum >= -78 ? 'Bom' : 'Fraco'))
+      : '';
+    document.getElementById('staInfo').innerHTML = d.staInfo + ' (' + d.rssi + ')' + rssiTag;
     document.getElementById('apInfo').innerText = d.apInfo;
-    document.getElementById('hwHealth').innerText = d.uptime + ' | ' + d.heapFree + ' KB | ' + d.tempC + ' °C';
+    document.getElementById('uptimeTag').innerText = 'Up: ' + d.uptime;
+    document.getElementById('hwHealth').innerText = d.heapFree + ' KB livres | ' + d.tempC + ' °C | ' + d.rstReason;
 
     const ssidInput = document.getElementById('wifiSsid');
     if(!ssidInput.value && d.savedSsid) ssidInput.value = d.savedSsid;
@@ -780,6 +1197,8 @@ function fetchStatus(){
   }).catch(()=>{ document.getElementById('srcBadge').innerText = 'Reconectando...'; });
 }
 
+initBitsGrid();
+requestAnimationFrame(drawScope);
 fetchStatus();
 setInterval(fetchStatus, 1000);
 </script>
@@ -789,6 +1208,7 @@ setInterval(fetchStatus, 1000);
 
 // ================= ROTAS DA PÁGINA E API JSON ============
 void handleRoot() {
+  server.sendHeader("Cache-Control", "no-cache");
   server.send_P(200, "text/html", INDEX_HTML);
 }
 
@@ -807,6 +1227,13 @@ String escapeJson(const String& s) {
 void handleWifiScan() {
   int n = WiFi.scanComplete();
   if (n == WIFI_SCAN_FAILED) {
+    // Libera o rádio da tentativa de reconexão STA sem bloquear o loop() —
+    // isso corromperia o timing de bit (200/500/800ms) da portadora WWVB/JJY.
+    // scanNetworks(true) roda em background e não precisa do disconnect concluído.
+    if (WiFi.status() != WL_CONNECTED) {
+      WiFi.disconnect(false);
+    }
+    WiFi.scanDelete();
     WiFi.scanNetworks(true);
     wifiScanRunning = true;
     server.send(200, "application/json", "{\"status\":\"scanning\",\"networks\":[]}");
@@ -818,19 +1245,70 @@ void handleWifiScan() {
   }
 
   wifiScanRunning = false;
-  String json = "{\"status\":\"done\",\"networks\":[";
-  bool first = true;
+
+  // Deduplica SSIDs repetidos mantendo o AP com maior RSSI (melhor sinal)
+  struct NetItem {
+    String ssid;
+    int32_t rssi;
+    bool open;
+  };
+  const int MAX_UNIQUE = 32;
+  NetItem uniqueNets[MAX_UNIQUE];
+  int uniqueCount = 0;
+
   for (int i = 0; i < n; i++) {
     String ssid = WiFi.SSID(i);
     if (ssid.length() == 0) continue;
-    if (!first) json += ",";
-    first = false;
-    json += "{\"ssid\":\"" + escapeJson(ssid) + "\",";
-    json += "\"rssi\":" + String(WiFi.RSSI(i)) + ",";
-    json += "\"open\":" + String(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "true" : "false") + "}";
+    int32_t rssi = WiFi.RSSI(i);
+    bool isOpen = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+
+    int existingIdx = -1;
+    for (int j = 0; j < uniqueCount; j++) {
+      if (uniqueNets[j].ssid == ssid) {
+        existingIdx = j;
+        break;
+      }
+    }
+
+    if (existingIdx >= 0) {
+      if (rssi > uniqueNets[existingIdx].rssi) {
+        uniqueNets[existingIdx].rssi = rssi;
+        uniqueNets[existingIdx].open = isOpen;
+      }
+    } else if (uniqueCount < MAX_UNIQUE) {
+      uniqueNets[uniqueCount].ssid = ssid;
+      uniqueNets[uniqueCount].rssi = rssi;
+      uniqueNets[uniqueCount].open = isOpen;
+      uniqueCount++;
+    }
+  }
+
+  // Ordena do melhor sinal (maior RSSI) para o mais fraco
+  for (int i = 0; i < uniqueCount - 1; i++) {
+    for (int j = i + 1; j < uniqueCount; j++) {
+      if (uniqueNets[j].rssi > uniqueNets[i].rssi) {
+        NetItem tmp = uniqueNets[i];
+        uniqueNets[i] = uniqueNets[j];
+        uniqueNets[j] = tmp;
+      }
+    }
+  }
+
+  String json = "{\"status\":\"done\",\"networks\":[";
+  for (int i = 0; i < uniqueCount; i++) {
+    if (i > 0) json += ",";
+    json += "{\"ssid\":\"" + escapeJson(uniqueNets[i].ssid) + "\",";
+    json += "\"rssi\":" + String(uniqueNets[i].rssi) + ",";
+    json += "\"open\":" + String(uniqueNets[i].open ? "true" : "false") + "}";
   }
   json += "]}";
   WiFi.scanDelete();
+
+  // Retoma tentativa de conexão caso houvesse rede salva desconectada
+  if (savedSsid.length() > 0 && WiFi.status() != WL_CONNECTED) {
+    WiFi.begin(savedSsid.c_str(), savedPass.c_str());
+  }
+
   server.send(200, "application/json", json);
 }
 
@@ -873,17 +1351,36 @@ void handleApiStatus() {
   time_t localEpoch = now + (tzOffsetMinutes * 60);
   gmtime_r(&localEpoch, &localInfo);
 
-  char bufUtc[36], bufLocal[36];
+  char bufUtc[36], bufLocalTime[16], bufLocalDate[24];
   strftime(bufUtc, sizeof(bufUtc), "%d/%m/%Y %H:%M:%S UTC", &utcInfo);
-  strftime(bufLocal, sizeof(bufLocal), "%d/%m/%Y %H:%M:%S", &localInfo);
+  strftime(bufLocalTime, sizeof(bufLocalTime), "%H:%M:%S", &localInfo);
+  strftime(bufLocalDate, sizeof(bufLocalDate), "%d/%m/%Y", &localInfo);
 
-  unsigned long upSec = millis() / 1000;
+  unsigned long nowMs = millis();
+  unsigned long upSec = nowMs / 1000;
   char upBuf[24];
   snprintf(upBuf, sizeof(upBuf), "%luh %02lum %02lus", upSec / 3600, (upSec % 3600) / 60, upSec % 60);
 
   char syncAgeBuf[24];
   if (lastAnySyncMillis == 0) strcpy(syncAgeBuf, "Nunca");
-  else snprintf(syncAgeBuf, sizeof(syncAgeBuf), "há %lus", (millis() - lastAnySyncMillis) / 1000);
+  else snprintf(syncAgeBuf, sizeof(syncAgeBuf), "há %lus", (nowMs - lastAnySyncMillis) / 1000);
+
+  int burstPct = 0;
+  if (rfMode == RF_CAL && calEndMillis > nowMs) {
+    burstPct = (int)(((calEndMillis - nowMs) * 100UL) / CAL_MAX_MS);
+  } else if (rfMode != RF_OFF && txPolicy == TX_CONTINUOUS && synced) {
+    burstPct = 100;
+  } else if (txPolicy == TX_SMART && burstEndMillis > nowMs) {
+    burstPct = (int)(((burstEndMillis - nowMs) * 100UL) / BURST_DUR_MS);
+  }
+  if (burstPct > 100) burstPct = 100;
+  if (burstPct < 0) burstPct = 0;
+
+  char bitsStr[61];
+  for (int i = 0; i < 60; i++) {
+    bitsStr[i] = (char)('0' + currentFrame[i]);
+  }
+  bitsStr[60] = '\0';
 
   const char* srcShort = "AGUARDANDO";
   if (currentSource == SRC_GPS) srcShort = "GPS ATIVO";
@@ -899,33 +1396,43 @@ void handleApiStatus() {
 
   String cleanNmea = escapeJson(String(lastRawNmea));
 
-  char json[1220];
+  char json[1650];
   snprintf(json, sizeof(json),
-    "{\"srcShort\":\"%s\",\"srcName\":\"%s\",\"utcTime\":\"%s\",\"localTime\":\"%s\","
+    "{\"srcShort\":\"%s\",\"srcName\":\"%s\",\"utcTime\":\"%s\",\"localTime\":\"%s\",\"localDate\":\"%s\","
     "\"lastSync\":\"%s\",\"tzLabel\":\"%s\",\"tzOffset\":%d,"
-    "\"rfMode\":%d,\"rfModeLabel\":\"%s\",\"txPolicy\":%d,\"txState\":\"%s\",\"rfBit\":\"%s\","
-    "\"gpsFix\":%s,\"gpsSats\":%d,\"gpsHdop\":\"%.1f\",\"gpsPos\":\"%s / %s\","
-    "\"gpsOk\":%lu,\"gpsErr\":%lu,\"nmeaRaw\":\"%s\","
+    "\"carrierOn\":%s,\"txAllowed\":%s,\"rfMode\":%d,\"rfModeLabel\":\"%s\",\"txPolicy\":%d,\"txState\":\"%s\",\"burstPct\":%d,\"rfBit\":\"%s\","
+    "\"frameSummary\":\"%s\",\"frameBits\":\"%s\",\"curSec\":%d,"
+    "\"gpsFix\":%s,\"gpsSats\":%d,\"gpsHdop\":\"%.1f\",\"gpsPos\":\"%s / %s\",\"gpsAlt\":\"%.0f\",\"gpsSpd\":\"%.1f\","
+    "\"gpsOk\":%lu,\"gpsErr\":%lu,\"gpsBytes\":%lu,\"nmeaRaw\":\"%s\","
     "\"staInfo\":\"%s\",\"rssi\":\"%s\",\"apInfo\":\"%s\",\"savedSsid\":\"%s\",\"uptime\":\"%s\","
-    "\"heapFree\":%u,\"tempC\":\"%.1f\"}",
+    "\"heapFree\":%u,\"tempC\":\"%.1f\",\"rstReason\":\"%s\"}",
     srcShort,
     getSourceName(currentSource),
     synced ? bufUtc : "Aguardando sincronismo...",
-    synced ? bufLocal : "--:--:--",
+    synced ? bufLocalTime : "--:--:--",
+    synced ? bufLocalDate : "--/--/----",
     syncAgeBuf,
     formatUtcOffset(tzOffsetMinutes).c_str(),
     tzOffsetMinutes,
+    carrierActiveNow ? "true" : "false",
+    windowPermittedNow ? "true" : "false",
     (int)rfMode,
     getRfModeName(rfMode),
     (int)txPolicy,
     txStateLabel,
+    burstPct,
     currentBitLabel,
+    frameSummary,
+    bitsStr,
+    currentSecond,
     gpsFixValid ? "true" : "false",
     gpsSatellites,
     gpsHdop,
     gpsLat, gpsLon,
+    gpsAltM, gpsSpeedKmh,
     gpsValidSentences,
     gpsBadChecksums,
+    gpsBytesRead,
     cleanNmea.c_str(),
     escapeJson(staInfo).c_str(),
     rssiStr.c_str(),
@@ -933,7 +1440,8 @@ void handleApiStatus() {
     escapeJson(savedSsid).c_str(),
     upBuf,
     ESP.getFreeHeap() / 1024,
-    temperatureRead()
+    temperatureRead(),
+    getResetReasonStr()
   );
 
   server.send(200, "application/json", json);
@@ -946,10 +1454,12 @@ void handleSetRf() {
     rfMode = (RfMode)m;
     lastEncodedMinute = -1;
     if (rfMode == RF_WWVB || rfMode == RF_JJY) {
-      triggerBurst10Min(); // Abre 10 min imediatos ao selecionar protocolo
+      triggerBurst10Min();
+    } else if (rfMode == RF_CAL) {
+      calEndMillis = millis() + CAL_MAX_MS;
     }
     prefs.begin("minitorre", false);
-    prefs.putInt("rf_mode", m);
+    prefs.putInt("rf_mode", (m == RF_CAL) ? (int)RF_WWVB : m);
     prefs.end();
     server.send(200, "text/plain", String("Modo RF alterado: ") + getRfModeName(rfMode));
   } else {
@@ -973,7 +1483,7 @@ void handleSetPolicy() {
 }
 
 void handleBurst10() {
-  if (rfMode == RF_OFF) rfMode = RF_WWVB;
+  if (rfMode == RF_OFF || rfMode == RF_CAL) rfMode = RF_WWVB;
   triggerBurst10Min();
   server.send(200, "text/plain", "Transmissão ativada pelos próximos 10 minutos!");
 }
@@ -1080,6 +1590,17 @@ void setup() {
   pinMode(STATUS_LED_PIN, OUTPUT);
   digitalWrite(STATUS_LED_PIN, LOW);
 
+  // Ativa Hardware Watchdog de 6 segundos para recuperação automática
+  esp_task_wdt_config_t wdt_cfg = {
+    .timeout_ms = 6000,
+    .idle_core_mask = 0,
+    .trigger_panic = true
+  };
+  if (esp_task_wdt_init(&wdt_cfg) != ESP_OK) {
+    Serial.println("# AVISO: esp_task_wdt_init falhou (timeout/panic configurado pode nao estar em vigor).");
+  }
+  esp_task_wdt_add(NULL);
+
   gpsSerial.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
   setupCarrier60kHz();
 
@@ -1106,18 +1627,20 @@ void setup() {
   configTime(0, 0, NTP_SERVER_1, NTP_SERVER_2);
 
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setAutoReconnect(true);
   delay(100);
   WiFi.softAP(AP_SSID, AP_PASS);
   if (savedSsid.length() > 0) {
     WiFi.begin(savedSsid.c_str(), savedPass.c_str());
   }
 
-  Serial.println("\n=== MINITORRE ATOMICA 60 kHz (VERSAO FINAL COMPLETA) ===");
+  Serial.println("\n=== MINITORRE ATOMICA 60 kHz (VERSAO HARDENED) ===");
   Serial.print("IP AP Direto: http://");
   Serial.println(WiFi.softAPIP());
 
   unsigned long startAttempt = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 8000) {
+    esp_task_wdt_reset();
     delay(250);
   }
   if (WiFi.status() == WL_CONNECTED) {
@@ -1144,12 +1667,22 @@ void setup() {
 }
 
 void loop() {
+  esp_task_wdt_reset();
+
+  unsigned long nowMs = millis();
+
   // Após 10 segundos ligado normalmente, zera o contador de religamentos rápidos
-  if (!bootCountCleared && millis() > 10000) {
+  if (!bootCountCleared && nowMs > 10000) {
     bootCountCleared = true;
     prefs.begin("minitorre", false);
     prefs.putInt("boot_cnt", 0);
     prefs.end();
+  }
+
+  // Reconexão Wi-Fi não-bloqueante a cada 30s (somente se não houver scan em andamento)
+  if (!wifiScanRunning && savedSsid.length() > 0 && WiFi.status() != WL_CONNECTED && (nowMs - lastWifiReconnectAttempt > 30000)) {
+    lastWifiReconnectAttempt = nowMs;
+    WiFi.begin(savedSsid.c_str(), savedPass.c_str());
   }
 
   updateTimeCascade();
