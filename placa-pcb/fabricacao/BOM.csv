@@ -1,0 +1,12 @@
+Comment,Designator,Footprint,LCSC
+22nF 400V,C1,minitorre:C_Film_22nF_400V_P15.00mm,
+J_ANT,J1,"TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+20R 1W,R1,Resistor_THT:R_Axial_DIN0414_L11.9mm_D4.5mm_P15.24mm_Horizontal,
+TP1_5V,TP1,TestPoint:TestPoint_THTPad_D1.5mm_Drill0.7mm,
+TP2_3V3,TP2,TestPoint:TestPoint_THTPad_D1.5mm_Drill0.7mm,
+TP3_GND,TP3,TestPoint:TestPoint_THTPad_D1.5mm_Drill0.7mm,
+TP4_ANT_A,TP4,TestPoint:TestPoint_THTPad_D1.5mm_Drill0.7mm,
+TP5_ANT_B,TP5,TestPoint:TestPoint_THTPad_D1.5mm_Drill0.7mm,
+ESP32_DevKitV1_30P,U1,minitorre:ESP32_DevKitV1_30P,
+GY-GPS6MV2,U2,minitorre:GPS_GY-GPS6MV2,
+L9110S,U3,minitorre:L9110S_Module,
