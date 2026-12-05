@@ -7,6 +7,7 @@
 #include <sys/time.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
+#include <esp_timer.h>
 #include "driver/ledc.h"
 
 // ================= CONFIGURAÇÕES DE REDE =================
@@ -33,6 +34,12 @@ static const int GPS_TX_PIN     = 17; // Ligar no RX do GPS
 // Ponte H L9110S (saída diferencial de 60 kHz)
 static const int HBRIDGE_IA_PIN = 18; // Ligar no A-IA da L9110S
 static const int HBRIDGE_IB_PIN = 19; // Ligar no A-IB da L9110S
+
+// GPS PPS (pulse-per-second) -- OPCIONAL. Só funciona se a sua placa
+// GY-GPS6MV2 expuser o pad/pino PPS (confira o silkscreen da placa; nem toda
+// variante do GY-NEO6MV2 traz isso no header de 4 pinos). Sem fiar nada
+// aqui, o firmware cai sozinho no comportamento antigo (NMEA apenas).
+static const int GPS_PPS_PIN = 4; // Ligar no pino/pad PPS do GPS, se existir
 
 // ================= CONFIGURAÇÕES DO GPS (NATIVO) =========
 HardwareSerial gpsSerial(2);
@@ -87,8 +94,49 @@ int currentSecond = 0;
 char currentBitLabel[32] = "OFF";
 char txStateLabel[44] = "Aguardando...";
 char frameSummary[64] = "--";
-bool carrierActiveNow = false;
+uint32_t carrierDutyNow = 0xFFFFFFFF; // forca a 1a chamada de setCarrierDuty() a aplicar
 bool windowPermittedNow = false;
+
+// ================= PPS (GPS pulse-per-second) =============
+// A sentença NMEA sozinha chega dezenas de ms depois da borda real do
+// segundo (latência de baud + tempo de cálculo do fix no GPS). O pulso PPS
+// marca a borda com poucos microssegundos de incerteza. Como os bits do
+// WWVB/JJY são definidos por cortes de 200/500/800ms, essa borda mais exata
+// reduz o jitter do início de cada segundo. A ISR só salva o timestamp e
+// marca uma flag -- todo o resto acontece fora da interrupção.
+static const unsigned long PPS_STALE_MS = 1500; // sem pulso há mais que isso = PPS ausente/não confiável
+
+portMUX_TYPE ppsMux = portMUX_INITIALIZER_UNLOCKED;
+volatile int64_t ppsEdgeUsIsr = 0;
+volatile bool ppsPendingIsr = false;
+
+int64_t lastPpsEdgeUs = -1;
+unsigned long lastPpsMillis = 0;
+bool ppsEverSeen = false;
+
+void IRAM_ATTR onPpsRising() {
+  int64_t now = esp_timer_get_time();
+  portENTER_CRITICAL_ISR(&ppsMux);
+  ppsEdgeUsIsr  = now;
+  ppsPendingIsr = true;
+  portEXIT_CRITICAL_ISR(&ppsMux);
+}
+
+void pollPpsEdge() {
+  if (!ppsPendingIsr) return;
+  int64_t edge;
+  portENTER_CRITICAL(&ppsMux);
+  edge = ppsEdgeUsIsr;
+  ppsPendingIsr = false;
+  portEXIT_CRITICAL(&ppsMux);
+  lastPpsEdgeUs  = edge;
+  lastPpsMillis  = millis();
+  ppsEverSeen    = true;
+}
+
+bool isPpsFresh() {
+  return ppsEverSeen && ((millis() - lastPpsMillis) < PPS_STALE_MS);
+}
 
 // ================= CONTROLE DA CASCATA ===================
 enum TimeSource {
@@ -143,17 +191,47 @@ void setupCarrier60kHz() {
   ledc_channel_config(&ch_b);
 }
 
-inline void setCarrierOutput(bool on) {
-  if (on == carrierActiveNow) return;
-  carrierActiveNow = on;
-  uint32_t duty = on ? 128 : 0;
+// ================= NIVEIS DE AMPLITUDE DA PORTADORA =======
+// WWVB e JJY NAO cortam a portadora a zero no segundo-marca -- reduzem a
+// amplitude (NIST: reducao de ~17dB / razao ~1/7 desde 2005, antes 10dB;
+// NICT: reducao a ~10% da amplitude). Um corte total (0V) e uma
+// simplificacao que se afasta da especificacao oficial e pode atrapalhar
+// receptores mais exigentes.
+//
+// O driver gera a propria portadora via PWM diferencial (LEDC 60kHz, 8
+// bits), entao a "amplitude" que o tanque LC enxerga e a componente
+// fundamental da onda quadrada de razao ciclica D, cuja amplitude relativa
+// a 50% de duty (plena potencia) e sin(pi*D)/sin(pi*0.5) = sin(pi*D). Os
+// duties reduzidos abaixo foram escolhidos resolvendo sin(pi*D) para a
+// razao de amplitude alvo, mantendo os dois canais em contra-fase (mesmo
+// hpoint 0/128 de sempre, so' com duty menor) para nao perder a excursao
+// diferencial na faixa de 60kHz.
+const uint32_t CARRIER_DUTY_FULL     = 128; // 50% duty => sin(pi*0.5)=1 (0 dB, referencia)
+const uint32_t CARRIER_DUTY_OFF      = 0;   // portadora totalmente desligada (standby real)
+const uint32_t CARRIER_DUTY_WWVB_LOW = 12;  // sin(pi*12/256) ~= 0.147 (~ -16.7 dB, ~1/7 da amplitude)
+const uint32_t CARRIER_DUTY_JJY_LOW  = 8;   // sin(pi*8/256)  ~= 0.098 (~ -20.2 dB, ~1/10 da amplitude)
+// Nota: os valores de reducao (-17dB WWVB / ~10% JJY) vem da especificacao
+// publicada pelo NIST/NICT; a calibracao fina pode ser conferida no "Modo
+// Calibracao (CW 100%)" com o calibrador de ressonancia (ver docs/esquema_ligacao.md).
+
+inline void setCarrierDuty(uint32_t duty) {
+  if (duty == carrierDutyNow) return;
+  carrierDutyNow = duty;
   ledc_set_duty(LEDC_HIGH_SPEED_MODE, LEDC_CHANNEL_0, duty);
   ledc_update_duty(LEDC_HIGH_SPEED_MODE, LEDC_CHANNEL_0);
   ledc_set_duty(LEDC_HIGH_SPEED_MODE, LEDC_CHANNEL_1, duty);
   ledc_update_duty(LEDC_HIGH_SPEED_MODE, LEDC_CHANNEL_1);
 
-  // Espelha a portadora no LED azul da placa (GPIO 2)
-  digitalWrite(STATUS_LED_PIN, on ? HIGH : LOW);
+  // Espelha no LED azul da placa (GPIO 2) o nivel de plena potencia (igual
+  // ao comportamento anterior: pisca 0,2/0,5/0,8s conforme o bit), mesmo a
+  // portadora agora nao indo a zero nos trechos "apagados" do LED.
+  digitalWrite(STATUS_LED_PIN, (duty == CARRIER_DUTY_FULL) ? HIGH : LOW);
+}
+
+// Mantido por compatibilidade com os pontos que so' precisam ligar/desligar
+// totalmente a portadora (standby, aguardando hora, janela pausada, etc.).
+inline void setCarrierOutput(bool on) {
+  setCarrierDuty(on ? CARRIER_DUTY_FULL : CARRIER_DUTY_OFF);
 }
 
 // ================= CODIFICAÇÃO DE QUADRO WWVB (UTC) ======
@@ -310,6 +388,7 @@ void triggerBurst10Min() {
 
 void updateRfModulation() {
   unsigned long nowMs = millis();
+  pollPpsEdge();
 
   if (rfMode == RF_OFF) {
     windowPermittedNow = false;
@@ -400,16 +479,30 @@ void updateRfModulation() {
   }
 
   uint8_t symbol = currentFrame[currentSecond];
-  int ms = tv.tv_usec / 1000;
+
+  // Com PPS disponível e recente, a borda do segundo vem do pulso físico do
+  // GPS (poucos µs de incerteza) em vez do tv_usec do gettimeofday (que
+  // carrega a latência/jitter do parsing das sentenças NMEA, de dezenas de
+  // ms). currentSecond continua vindo do NMEA/RTC normalmente -- o PPS só
+  // refina O INSTANTE em que esse segundo começou.
+  int ms;
+  if (isPpsFresh()) {
+    int64_t deltaUs = esp_timer_get_time() - lastPpsEdgeUs;
+    if (deltaUs < 0) deltaUs = 0;
+    ms = (int)(deltaUs / 1000);
+    if (ms > 999) ms = 999; // guarda contra um pulso de PPS perdido
+  } else {
+    ms = tv.tv_usec / 1000;
+  }
 
   if (rfMode == RF_WWVB) {
     int offDurationMs = (symbol == 0) ? 200 : ((symbol == 1) ? 500 : 800);
-    setCarrierOutput(ms >= offDurationMs);
+    setCarrierDuty((ms >= offDurationMs) ? CARRIER_DUTY_FULL : CARRIER_DUTY_WWVB_LOW);
     snprintf(currentBitLabel, sizeof(currentBitLabel), "S%02d: %s (-%dms)",
              currentSecond, (symbol == 2) ? "MARCADOR P" : (symbol == 1 ? "BIT 1" : "BIT 0"), offDurationMs);
   } else {
     int onDurationMs = (symbol == 0) ? 800 : ((symbol == 1) ? 500 : 200);
-    setCarrierOutput(ms < onDurationMs);
+    setCarrierDuty((ms < onDurationMs) ? CARRIER_DUTY_FULL : CARRIER_DUTY_JJY_LOW);
     snprintf(currentBitLabel, sizeof(currentBitLabel), "S%02d: %s (+%dms)",
              currentSecond, (symbol == 2) ? "MARCADOR M" : (symbol == 1 ? "BIT 1" : "BIT 0"), onDurationMs);
   }
@@ -789,6 +882,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div class="kv"><span class="k">Coordenadas (Lat / Lon)</span><span class="v" id="gpsPos">--</span></div>
       <div class="kv"><span class="k">Altitude / Velocidade</span><span class="v" id="gpsAltSpd">--</span></div>
       <div class="kv"><span class="k">Sentenças NMEA (OK / Err / Bytes)</span><span class="v" id="gpsFrames">--</span></div>
+      <div class="kv"><span class="k">PPS (borda exata do segundo)</span><span class="v" id="ppsStatus">--</span></div>
       <pre class="nmea" id="nmeaRaw">$GPRMC...</pre>
     </div>
 
@@ -1034,7 +1128,7 @@ function drawScope(){
   ctx.fillStyle = '#475569';
   ctx.font = '10px monospace';
   ctx.fillText('+5Vpp (ON)', 8, yHigh - 6);
-  ctx.fillText('0V (CORTE)', 8, yLow + 14);
+  ctx.fillText('AMPL. REDUZIDA', 8, yLow + 14);
 
   ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
   for(let px = 0; px < w; px += 2){
@@ -1103,8 +1197,8 @@ function drawScope(){
     ch1.style.color = '#34d399';
   } else {
     led.classList.remove('on');
-    cTxt.innerText = (scopeState.rfMode === 0 || !scopeState.txAllowed) ? 'RF STANDBY' : 'CORTE AM (0V)';
-    ch1.innerText = (scopeState.rfMode === 0 || !scopeState.txAllowed) ? 'STANDBY' : 'CORTE (LOW)';
+    cTxt.innerText = (scopeState.rfMode === 0 || !scopeState.txAllowed) ? 'RF STANDBY' : 'AMPLITUDE REDUZIDA';
+    ch1.innerText = (scopeState.rfMode === 0 || !scopeState.txAllowed) ? 'STANDBY' : 'REDUZIDA (LOW)';
     ch1.style.color = '#fbbf24';
   }
 
@@ -1179,6 +1273,9 @@ function fetchStatus(){
     document.getElementById('gpsPos').innerText = d.gpsPos;
     document.getElementById('gpsAltSpd').innerText = d.gpsAlt + ' m | ' + d.gpsSpd + ' km/h';
     document.getElementById('gpsFrames').innerText = d.gpsOk + ' OK / ' + d.gpsErr + ' err (' + d.gpsBytes + ' B)';
+    const ppsEl = document.getElementById('ppsStatus');
+    ppsEl.innerText = d.ppsLocked ? 'TRAVADO (µs)' : 'AUSENTE (usando NMEA)';
+    ppsEl.style.color = d.ppsLocked ? '#34d399' : '#94a3b8';
     document.getElementById('nmeaRaw').innerText = d.nmeaRaw;
 
     const rssiNum = parseInt(d.rssi);
@@ -1396,12 +1493,13 @@ void handleApiStatus() {
 
   String cleanNmea = escapeJson(String(lastRawNmea));
 
-  char json[1650];
+  char json[1700];
   snprintf(json, sizeof(json),
     "{\"srcShort\":\"%s\",\"srcName\":\"%s\",\"utcTime\":\"%s\",\"localTime\":\"%s\",\"localDate\":\"%s\","
     "\"lastSync\":\"%s\",\"tzLabel\":\"%s\",\"tzOffset\":%d,"
     "\"carrierOn\":%s,\"txAllowed\":%s,\"rfMode\":%d,\"rfModeLabel\":\"%s\",\"txPolicy\":%d,\"txState\":\"%s\",\"burstPct\":%d,\"rfBit\":\"%s\","
     "\"frameSummary\":\"%s\",\"frameBits\":\"%s\",\"curSec\":%d,"
+    "\"ppsLocked\":%s,"
     "\"gpsFix\":%s,\"gpsSats\":%d,\"gpsHdop\":\"%.1f\",\"gpsPos\":\"%s / %s\",\"gpsAlt\":\"%.0f\",\"gpsSpd\":\"%.1f\","
     "\"gpsOk\":%lu,\"gpsErr\":%lu,\"gpsBytes\":%lu,\"nmeaRaw\":\"%s\","
     "\"staInfo\":\"%s\",\"rssi\":\"%s\",\"apInfo\":\"%s\",\"savedSsid\":\"%s\",\"uptime\":\"%s\","
@@ -1414,7 +1512,7 @@ void handleApiStatus() {
     syncAgeBuf,
     formatUtcOffset(tzOffsetMinutes).c_str(),
     tzOffsetMinutes,
-    carrierActiveNow ? "true" : "false",
+    (carrierDutyNow == CARRIER_DUTY_FULL) ? "true" : "false",
     windowPermittedNow ? "true" : "false",
     (int)rfMode,
     getRfModeName(rfMode),
@@ -1425,6 +1523,7 @@ void handleApiStatus() {
     frameSummary,
     bitsStr,
     currentSecond,
+    isPpsFresh() ? "true" : "false",
     gpsFixValid ? "true" : "false",
     gpsSatellites,
     gpsHdop,
@@ -1603,6 +1702,14 @@ void setup() {
 
   gpsSerial.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
   setupCarrier60kHz();
+
+  // PPS é opcional: com INPUT_PULLDOWN, se não houver fio nenhum ligado em
+  // GPS_PPS_PIN o pino fica preso em LOW (em vez de flutuando e disparando
+  // interrupções falsas por ruído) -- isPpsFresh() nunca fica true e o
+  // firmware usa normalmente o tv_usec do gettimeofday, como antes. O
+  // pull-down fraco (~45kΩ) não atrapalha o pulso real do GPS quando ligado.
+  pinMode(GPS_PPS_PIN, INPUT_PULLDOWN);
+  attachInterrupt(digitalPinToInterrupt(GPS_PPS_PIN), onPpsRising, RISING);
 
   // Detecta 3 religamentos rápidos (< 10s) para resetar apenas as credenciais Wi-Fi
   prefs.begin("minitorre", false);
