@@ -109,6 +109,7 @@ static const unsigned long PPS_STALE_MS = 1500; // sem pulso há mais que isso =
 portMUX_TYPE ppsMux = portMUX_INITIALIZER_UNLOCKED;
 volatile int64_t ppsEdgeUsIsr = 0;
 volatile bool ppsPendingIsr = false;
+volatile uint32_t ppsPulseCountIsr = 0; // conta pulsos reais p/ a UI animar a cada um, nao so mostrar "travado"
 
 int64_t lastPpsEdgeUs = -1;
 unsigned long lastPpsMillis = 0;
@@ -119,19 +120,25 @@ void IRAM_ATTR onPpsRising() {
   portENTER_CRITICAL_ISR(&ppsMux);
   ppsEdgeUsIsr  = now;
   ppsPendingIsr = true;
+  ppsPulseCountIsr++;
   portEXIT_CRITICAL_ISR(&ppsMux);
 }
+
+uint32_t ppsPulseCount = 0;
 
 void pollPpsEdge() {
   if (!ppsPendingIsr) return;
   int64_t edge;
+  uint32_t count;
   portENTER_CRITICAL(&ppsMux);
-  edge = ppsEdgeUsIsr;
+  edge  = ppsEdgeUsIsr;
+  count = ppsPulseCountIsr;
   ppsPendingIsr = false;
   portEXIT_CRITICAL(&ppsMux);
   lastPpsEdgeUs  = edge;
   lastPpsMillis  = millis();
   ppsEverSeen    = true;
+  ppsPulseCount  = count;
 }
 
 bool isPpsFresh() {
@@ -734,6 +741,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   button.active-rf{outline:2px solid var(--ok);background:#065f46;color:#fff;}
   button:disabled{opacity:0.55;cursor:wait;}
 
+  .alert-banner{background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.4);color:#fca5a5;font-size:0.78rem;font-weight:600;padding:8px 10px;border-radius:8px;margin-bottom:10px;animation:alertPulse 2s ease-in-out infinite;}
+  @keyframes alertPulse{0%,100%{opacity:1;}50%{opacity:.6;}}
+  .url-row .v{display:flex;align-items:center;gap:6px;justify-content:flex-end;}
+  .url-row a{color:var(--accent);text-decoration:none;}
+  .copy-btn{flex:none;padding:3px 8px;font-size:0.7rem;background:#1c2536;color:#cbd5e1;border-radius:6px;}
+  .pps-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#334155;margin-right:6px;transition:background .1s;}
+  .pps-dot.flash{background:#38bdf8;box-shadow:0 0 6px #38bdf8;}
+  .sparkline{width:100%;display:block;background:#06090e;border:1px solid var(--border);border-radius:8px;margin-top:4px;}
+
   /* Osciloscópio AM */
   .scope-ctrls{display:flex;gap:6px;align-items:center;}
   .scope-btn{flex:none;padding:3px 9px;font-size:0.72rem;border-radius:6px;background:#1c2536;color:#cbd5e1;border:1px solid #2b384d;}
@@ -787,6 +803,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <span class="tag">Ponte H 180°</span>
       </div>
       <div class="kv"><span class="k">Protocolo Ativo</span><span class="v" id="rfModeLabel">--</span></div>
+      <div class="kv"><span class="k">Redução de amplitude no bit</span><span class="v" id="ampReduction">--</span></div>
       <div class="kv"><span class="k">Janela de Emissão</span><span class="v" id="txState">--</span></div>
       <div class="prog-wrap"><div class="prog-bar" id="burstBar"></div></div>
       <div class="kv"><span class="k">Pulso Atual (GPIO 2)</span><span class="v" id="rfBit">--</span></div>
@@ -823,9 +840,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           <div id="utcTime">--/--/---- --:--:-- UTC</div>
         </div>
       </div>
+      <div id="holdoverAlert" class="alert-banner" style="display:none;">⚠ Em holdover interno há muito tempo — sem GPS/NTP real, o relógio pode estar derivando.</div>
       <div class="kv"><span class="k">Fonte Prioritária Ativa</span><span class="v" id="srcName">--</span></div>
       <div class="kv"><span class="k">Último Sincronismo</span><span class="v" id="lastSync">--</span></div>
-      <div class="kv"><span class="k">Acesso Local / AP</span><span class="v">http://minitorre.local</span></div>
+      <div class="kv url-row"><span class="k">Acesso Local / AP</span><span class="v"><a href="http://minitorre.local" id="localUrl">http://minitorre.local</a> <button class="copy-btn" onclick="copyUrl()" title="Copiar endereço">copiar</button></span></div>
       <label class="k" for="tzSel" style="display:block;margin-top:8px;">Fuso Horário Local (Salvo na NVS):</label>
       <select id="tzSel" onchange="saveTz(this.value)"></select>
       <div class="btns">
@@ -882,7 +900,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div class="kv"><span class="k">Coordenadas (Lat / Lon)</span><span class="v" id="gpsPos">--</span></div>
       <div class="kv"><span class="k">Altitude / Velocidade</span><span class="v" id="gpsAltSpd">--</span></div>
       <div class="kv"><span class="k">Sentenças NMEA (OK / Err / Bytes)</span><span class="v" id="gpsFrames">--</span></div>
-      <div class="kv"><span class="k">PPS (borda exata do segundo)</span><span class="v" id="ppsStatus">--</span></div>
+      <div class="kv"><span class="k">PPS (borda exata do segundo)</span><span class="v"><span class="pps-dot" id="ppsDot"></span><span id="ppsStatus">--</span></span></div>
+      <div class="k" style="margin-top:8px;">Qualidade do GPS (últimos ~5min)</div>
+      <canvas id="gpsSparkline" class="sparkline" height="44"></canvas>
       <pre class="nmea" id="nmeaRaw">$GPRMC...</pre>
     </div>
 
@@ -905,6 +925,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <input type="password" id="wifiPass" placeholder="Senha do Wi-Fi (vazio se aberta)">
       <div class="btns">
         <button onclick="connectWifi()">Conectar e Salvar na Flash</button>
+      </div>
+      <div class="btns">
+        <button class="sec" onclick="downloadDiag()">Baixar Diagnóstico (.json)</button>
+        <button class="warn" onclick="restartDevice()">Reiniciar ESP32</button>
       </div>
     </div>
   </div>
@@ -944,6 +968,81 @@ const tzZones = [
 ];
 
 let scopeState = { rfMode: 0, txAllowed: false, frameBits: '', curSec: 0, syncPerf: 0, zoomSec: 8, hold: false, frozenTotalMs: 0 };
+let lastPpsCount = null;
+let lastStatus = null;
+const GPS_HISTORY_MAX = 300; // ~5min a 1 amostra/s
+let gpsHistory = []; // { hdop: number|null, sats: number }
+
+function pushGpsSample(hdop, sats){
+  gpsHistory.push({hdop, sats});
+  if(gpsHistory.length > GPS_HISTORY_MAX) gpsHistory.shift();
+  drawGpsSparkline();
+}
+
+function drawGpsSparkline(){
+  const canvas = document.getElementById('gpsSparkline');
+  if(!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if(canvas.width !== Math.floor(w*dpr) || canvas.height !== Math.floor(h*dpr)){
+    canvas.width = Math.floor(w*dpr); canvas.height = Math.floor(h*dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.save(); ctx.scale(dpr, dpr);
+  ctx.clearRect(0,0,w,h);
+  if(gpsHistory.length < 2){ ctx.restore(); return; }
+
+  // Satélites (0-16+) como barras de fundo, HDOP (menor é melhor) como linha.
+  const maxSats = 16;
+  const n = gpsHistory.length;
+  const stepX = w / Math.max(n-1, 1);
+  ctx.fillStyle = 'rgba(56,189,248,0.18)';
+  gpsHistory.forEach((s,i)=>{
+    const barH = Math.min(s.sats / maxSats, 1) * h;
+    ctx.fillRect(i*stepX, h-barH, Math.max(stepX,1), barH);
+  });
+
+  const hdopVals = gpsHistory.map(s=>s.hdop).filter(v=>v!==null && isFinite(v));
+  if(hdopVals.length > 1){
+    const maxHdop = Math.max(5, Math.max(...hdopVals));
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.5; ctx.beginPath();
+    let started = false;
+    gpsHistory.forEach((s,i)=>{
+      if(s.hdop === null || !isFinite(s.hdop)) return;
+      const y = h - (Math.min(s.hdop, maxHdop) / maxHdop) * h;
+      if(!started){ ctx.moveTo(i*stepX, y); started = true; } else { ctx.lineTo(i*stepX, y); }
+    });
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function copyUrl(){
+  const url = 'http://minitorre.local';
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(url).then(()=>showMsg('Endereço copiado!'));
+  } else {
+    showMsg('Não foi possível copiar automaticamente — selecione o endereço manualmente.');
+  }
+}
+
+function restartDevice(){
+  if(!confirm('Reiniciar o ESP32 agora? A transmissão RF para por alguns segundos durante o boot.')) return;
+  fetch('/api/restart').then(r=>r.text()).then(t=>showMsg(t));
+}
+
+function downloadDiag(){
+  if(!lastStatus){ showMsg('Aguarde o primeiro status carregar.'); return; }
+  const payload = { capturadoEm: new Date().toISOString(), status: lastStatus, gpsHistorico: gpsHistory };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'minitorre-diagnostico-' + Date.now() + '.json';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
+}
 let scanTries = 0;
 
 function setScopeZoom(sec){
@@ -1251,6 +1350,24 @@ function fetchStatus(){
     document.getElementById('lastSync').innerText = d.lastSync;
     document.getElementById('tzBadge').innerText = d.tzLabel;
 
+    const ampEl = document.getElementById('ampReduction');
+    if(d.rfMode === 1) ampEl.innerText = '~-17 dB (≈1/7 da amplitude, NIST)';
+    else if(d.rfMode === 2) ampEl.innerText = '~-20 dB (≈1/10 da amplitude, NICT)';
+    else ampEl.innerText = '--';
+
+    document.getElementById('holdoverAlert').style.display =
+      (d.isHoldover && d.syncAgeSec > 3600) ? 'block' : 'none';
+
+    const ppsDot = document.getElementById('ppsDot');
+    if(typeof lastPpsCount === 'number' && d.ppsCount !== lastPpsCount){
+      ppsDot.classList.add('flash');
+      setTimeout(()=>ppsDot.classList.remove('flash'), 150);
+    }
+    lastPpsCount = d.ppsCount;
+
+    pushGpsSample(d.gpsFix ? parseFloat(d.gpsHdop) : null, d.gpsSats);
+    lastStatus = d; // guarda pro botão de baixar diagnóstico
+
     document.getElementById('frameSummary').innerText = d.frameSummary;
     if(d.frameBits && d.frameBits.length === 60){
       for(let i=0;i<60;i++){
@@ -1493,13 +1610,15 @@ void handleApiStatus() {
 
   String cleanNmea = escapeJson(String(lastRawNmea));
 
-  char json[1700];
+  unsigned long syncAgeSec = (lastAnySyncMillis == 0) ? 0 : ((nowMs - lastAnySyncMillis) / 1000);
+
+  char json[1800];
   snprintf(json, sizeof(json),
     "{\"srcShort\":\"%s\",\"srcName\":\"%s\",\"utcTime\":\"%s\",\"localTime\":\"%s\",\"localDate\":\"%s\","
-    "\"lastSync\":\"%s\",\"tzLabel\":\"%s\",\"tzOffset\":%d,"
+    "\"lastSync\":\"%s\",\"syncAgeSec\":%lu,\"isHoldover\":%s,\"tzLabel\":\"%s\",\"tzOffset\":%d,"
     "\"carrierOn\":%s,\"txAllowed\":%s,\"rfMode\":%d,\"rfModeLabel\":\"%s\",\"txPolicy\":%d,\"txState\":\"%s\",\"burstPct\":%d,\"rfBit\":\"%s\","
     "\"frameSummary\":\"%s\",\"frameBits\":\"%s\",\"curSec\":%d,"
-    "\"ppsLocked\":%s,"
+    "\"ppsLocked\":%s,\"ppsCount\":%lu,"
     "\"gpsFix\":%s,\"gpsSats\":%d,\"gpsHdop\":\"%.1f\",\"gpsPos\":\"%s / %s\",\"gpsAlt\":\"%.0f\",\"gpsSpd\":\"%.1f\","
     "\"gpsOk\":%lu,\"gpsErr\":%lu,\"gpsBytes\":%lu,\"nmeaRaw\":\"%s\","
     "\"staInfo\":\"%s\",\"rssi\":\"%s\",\"apInfo\":\"%s\",\"savedSsid\":\"%s\",\"uptime\":\"%s\","
@@ -1510,6 +1629,8 @@ void handleApiStatus() {
     synced ? bufLocalTime : "--:--:--",
     synced ? bufLocalDate : "--/--/----",
     syncAgeBuf,
+    syncAgeSec,
+    (currentSource == SRC_ESP_HOLDOVER) ? "true" : "false",
     formatUtcOffset(tzOffsetMinutes).c_str(),
     tzOffsetMinutes,
     (carrierDutyNow == CARRIER_DUTY_FULL) ? "true" : "false",
@@ -1524,6 +1645,7 @@ void handleApiStatus() {
     bitsStr,
     currentSecond,
     isPpsFresh() ? "true" : "false",
+    (unsigned long)ppsPulseCount,
     gpsFixValid ? "true" : "false",
     gpsSatellites,
     gpsHdop,
@@ -1631,6 +1753,17 @@ void handleForceNtp() {
   } else {
     server.send(200, "text/plain", "Falha/Timeout ao consultar NTP.");
   }
+}
+
+bool restartRequested = false;
+unsigned long restartAtMillis = 0;
+
+void handleRestart() {
+  server.send(200, "text/plain", "Reiniciando em 1s...");
+  // Agenda o reboot para depois que a resposta HTTP sair (nao bloqueia o
+  // loop() aqui, so' marca a intencao -- o reboot de fato acontece no loop()).
+  restartRequested = true;
+  restartAtMillis  = millis() + 1000;
 }
 
 // ================= MÁQUINA DE ESTADOS DA CASCATA =========
@@ -1770,6 +1903,7 @@ void setup() {
   server.on("/set-tz", handleSetTz);
   server.on("/set-time", handleSetTime);
   server.on("/force-ntp", handleForceNtp);
+  server.on("/api/restart", handleRestart);
   server.begin();
 }
 
@@ -1777,6 +1911,10 @@ void loop() {
   esp_task_wdt_reset();
 
   unsigned long nowMs = millis();
+
+  if (restartRequested && nowMs >= restartAtMillis) {
+    ESP.restart();
+  }
 
   // Após 10 segundos ligado normalmente, zera o contador de religamentos rápidos
   if (!bootCountCleared && nowMs > 10000) {
